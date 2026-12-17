@@ -28,10 +28,23 @@ class DevolusAutofillService : AccessibilityService() {
             val option = findStateOption(root, state)
             if (option != null && option.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 prefs.edit().putBoolean("state_selected", true).putString("stage", "state_selected").apply()
-            } else {
-                // A opção pode estar abaixo da área visível do Spinner. Avança a lista
-                // e tenta novamente no próximo evento de acessibilidade.
-                scrollStateList(root)
+                return
+            }
+
+            // Se a janela ativa ainda é o formulário, o menu nem chegou a abrir.
+            // Nesse caso, clicar novamente no Spinner (e não rolar o formulário).
+            val spinnerInForm = findById(root, "com.devolus.vistoria2:id/s_estado")
+            if (spinnerInForm != null) {
+                spinnerInForm.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return
+            }
+
+            // Se o menu estiver aberto, rola a própria lista de opções.
+            val moved = scrollStateList(root)
+            if (!moved) {
+                // Alguns Spinners expõem a lista sem marcar isScrollable.
+                val list = findListView(root)
+                list?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
             }
             return
         }
@@ -121,6 +134,16 @@ class DevolusAutofillService : AccessibilityService() {
         }
         val list = findScrollable(root) ?: root
         return list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+    }
+
+    private fun findListView(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (root.className?.toString() == "android.widget.ListView") return root
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val found = findListView(child)
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun findStateOption(root: AccessibilityNodeInfo, state: String): AccessibilityNodeInfo? {
