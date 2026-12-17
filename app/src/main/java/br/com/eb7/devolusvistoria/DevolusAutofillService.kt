@@ -146,7 +146,15 @@ class DevolusAutofillService : AccessibilityService() {
             val description = node.text?.toString()?.trim().orEmpty()
             if (id == "com.devolus.vistoria2:id/text" && description.isNotBlank()) {
                 val bounds = Rect()
-                node.getBoundsInScreen(bounds)
+                // O TextView ocupa só parte da linha. O gesto precisa começar no
+                // contêiner inteiro usado pelo RecyclerView para reconhecer o item.
+                val parent = try { node.parent } catch (_: Exception) { null }
+                val parentId = try { parent?.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
+                if (parent != null && parentId == "com.devolus.vistoria2:id/rl_simple_list") {
+                    parent.getBoundsInScreen(bounds)
+                } else {
+                    node.getBoundsInScreen(bounds)
+                }
                 rows.add(Row(description, bounds, rank(description), node))
             }
             for (i in 0 until node.childCount) {
@@ -175,11 +183,18 @@ class DevolusAutofillService : AccessibilityService() {
         // Mantém um único toque contínuo: primeiro segura sobre a linha e,
         // em seguida, continua o mesmo gesto até a posição de destino.
         // ACTION_LONG_CLICK no TextView não inicia o arraste do RecyclerView.
-        val startX = source.bounds.centerX().toFloat()
-        val startY = source.bounds.centerY().toFloat()
-        val destinationX = target.bounds.centerX().toFloat()
-        val destinationY = target.bounds.centerY().toFloat()
-        val holdEndX = startX + 1f
+        val recyclerBounds = Rect()
+        recycler.getBoundsInScreen(recyclerBounds)
+        val inset = 18
+        fun safeX(rect: Rect): Float = rect.centerX().coerceIn(recyclerBounds.left + inset, recyclerBounds.right - inset).toFloat()
+        fun safeY(rect: Rect): Float = rect.centerY().coerceIn(recyclerBounds.top + inset, recyclerBounds.bottom - inset).toFloat()
+        val startX = safeX(source.bounds)
+        val startY = safeY(source.bounds)
+        val destinationX = safeX(target.bounds)
+        val destinationY = safeY(target.bounds)
+        // Um traço imóvel mantém o dedo pressionado sem deslocar o item para
+        // a borda de navegação do Android; o próximo Stroke continua o mesmo toque.
+        val holdEndX = startX
         val holdPath = android.graphics.Path().apply {
             moveTo(startX, startY)
             lineTo(holdEndX, startY)
@@ -346,13 +361,13 @@ class DevolusAutofillService : AccessibilityService() {
             }
         }
         walk(root, 0)
+        // Captura SOMENTE a lista principal do ambiente. O diálogo Reordenar usa
+        // id/text e não pode substituir a lista real; telas de formulário também
+        // não podem apagar o último snapshot válido.
         val descriptions = JSONArray()
         fun collectDescriptions(node: AccessibilityNodeInfo) {
             val nodeId = try { node.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
-            // A tela normal usa tv_descricao; a janela "Reordenar" usa id/text.
-            // Ler os dois evita apagar a lista de itens existentes ao abrir o diálogo.
-            if (nodeId == "com.devolus.vistoria2:id/tv_descricao" ||
-                nodeId == "com.devolus.vistoria2:id/text") {
+            if (nodeId == "com.devolus.vistoria2:id/tv_descricao") {
                 val value = node.text?.toString()?.trim().orEmpty()
                 if (value.isNotBlank() && !((0 until descriptions.length()).any { descriptions.optString(it) == value })) {
                     descriptions.put(value)
@@ -364,11 +379,19 @@ class DevolusAutofillService : AccessibilityService() {
             }
         }
         collectDescriptions(root)
-        getSharedPreferences("eb7_autofill", MODE_PRIVATE).edit()
-            .putString("existing_descriptions", descriptions.toString())
+        val prefs = getSharedPreferences("eb7_autofill", MODE_PRIVATE)
+        val edit = prefs.edit()
             .putString("accessibility_dump", output.toString())
             .putLong("dump_timestamp", System.currentTimeMillis())
-            .putString("dump_package", "com.devolus.vistoria2").apply()
+            .putString("dump_package", "com.devolus.vistoria2")
+        // Atualiza a lista apenas quando encontrou descrições da lista principal.
+        // Assim, abrir formulário/diálogo não zera os itens que serão comparados.
+        if (descriptions.length() > 0) {
+            edit.putString("existing_descriptions", descriptions.toString())
+                .putString("existing_descriptions_source", "tv_descricao")
+                .putLong("existing_descriptions_timestamp", System.currentTimeMillis())
+        }
+        edit.apply()
     }
 
     override fun onInterrupt() {
