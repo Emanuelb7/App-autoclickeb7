@@ -281,14 +281,14 @@ class DevolusAutofillService : AccessibilityService() {
             // Mantém o dedo praticamente parado antes de arrastar.
             // O comprimento acumulado desse micro movimento reserva a maior
             // parte do gesto para o toque longo, sem ultrapassar 1 px de desvio.
-            for (i in 0 until 320) {
+            for (i in 0 until 180) {
                 lineTo(if (i % 2 == 0) startX + 1f else startX, startY)
             }
             lineTo(startX, (startY + destinationY) / 2f)
             lineTo(destinationX, destinationY)
         }
         val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
-            dragPath, 0, 1700, false
+            dragPath, 0, 3000, false
         )
         val gesture = android.accessibilityservice.GestureDescription.Builder()
             .addStroke(stroke)
@@ -317,7 +317,7 @@ class DevolusAutofillService : AccessibilityService() {
                         prefs.edit().putBoolean("reorder_gesture_running", false)
                             .putString("stage", "reorder_window_lost_after_gesture").apply()
                     }
-                }, 350)
+                }, 650)
             }
 
             override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
