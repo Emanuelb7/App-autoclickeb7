@@ -47,7 +47,10 @@ class MainActivity : ComponentActivity() {
 fun InspectionScreen(context: Context) {
     var photo by remember { mutableStateOf<Uri?>(null) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    var apiKey by remember { mutableStateOf("") }
+    val settingsPrefs = remember { context.getSharedPreferences("eb7_settings", Context.MODE_PRIVATE) }
+    var apiKey by remember {
+        mutableStateOf(settingsPrefs.getString("gemini_api_key", "").orEmpty())
+    }
     var item by remember { mutableStateOf("") }
     var material by remember { mutableStateOf("") }
     var color by remember { mutableStateOf("") }
@@ -91,7 +94,12 @@ fun InspectionScreen(context: Context) {
                 item = result.optString("item", "")
                 material = result.optString("material", "")
                 color = result.optString("cor", "")
-                condition = result.optString("estado", "")
+                condition = when (result.optString("estado", "").trim().lowercase()) {
+                    "bom" -> "em bom estado"
+                    "regular" -> "em estado regular"
+                    "ruim" -> "em mau estado"
+                    else -> ""
+                }
                 status = "Análise concluída. Confira os campos e use o preenchimento EB7."
             } catch (e: Exception) {
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
@@ -119,7 +127,10 @@ fun InspectionScreen(context: Context) {
 
         OutlinedTextField(
             value = apiKey,
-            onValueChange = { apiKey = it },
+            onValueChange = {
+                apiKey = it
+                settingsPrefs.edit().putString("gemini_api_key", it.trim()).apply()
+            },
             label = { Text("Chave da Gemini API") },
             placeholder = { Text("Cole sua chave aqui") },
             visualTransformation = PasswordVisualTransformation(),
@@ -127,7 +138,7 @@ fun InspectionScreen(context: Context) {
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            "A chave é usada neste aparelho durante a análise e não é enviada ao GitHub. Não compartilhe sua chave.",
+            "A chave fica salva no armazenamento privado deste aparelho e continua disponível quando você fechar e abrir o EB7. Não compartilhe sua chave.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -223,7 +234,6 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
         material: uma única palavra simples em minúsculas quando for visualmente identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica). Se não for possível identificar com segurança, escreva "não identificado".
         cor: uma palavra simples. Se não for possível determinar, escreva "não identificada".
         estado: responda somente com uma destas opções: "bom", "regular" ou "ruim", conforme defeitos visíveis. Não escreva "em bom estado" nem frases.
-        observacoes: descreva apenas características e defeitos realmente visíveis, em linguagem formal e concisa. Se não houver observação relevante, deixe vazio.
         Não informe quantidade. Não presuma o que está fora da imagem.
         Não crie observações nem texto adicional. Exemplo: {"item":"Porta","material":"madeira","cor":"branca","estado":"bom"}
     """.trimIndent()
