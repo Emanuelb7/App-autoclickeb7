@@ -18,6 +18,7 @@ class DevolusAutofillService : AccessibilityService() {
         val prefs = getSharedPreferences("eb7_autofill", MODE_PRIVATE)
         val root = rootInActiveWindow ?: return
         saveAccessibilityDump(root)
+        if (handleReorderDialog(root, prefs)) return
         if (!prefs.getBoolean("pending", false)) return
 
         val queue = try { JSONArray(prefs.getString("items_json", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
@@ -119,6 +120,75 @@ class DevolusAutofillService : AccessibilityService() {
                 prefs.edit().putString("stage", "ready_to_confirm").apply()
             }
         }
+    }
+
+    private fun handleReorderDialog(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
+        val recycler = findById(root, "com.devolus.vistoria2:id/recyclerView") ?: return false
+        if (prefs.getBoolean("reorder_gesture_running", false)) return true
+
+        data class Row(val description: String, val bounds: Rect, val rank: Int)
+        fun normalize(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "").lowercase(java.util.Locale.ROOT)
+        fun rank(description: String): Int {
+            val value = normalize(description)
+            return when {
+                value.contains("porta") || value.contains("batente") -> 0
+                value.contains("piso") -> 1
+                value.contains("rodape") -> 2
+                value.contains("parede") -> 3
+                value.contains("teto") || value.contains("forro") -> 4
+                else -> 5
+            }
+        }
+        val rows = mutableListOf<Row>()
+        fun collect(node: AccessibilityNodeInfo) {
+            val id = try { node.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
+            val description = node.text?.toString()?.trim().orEmpty()
+            if (id == "com.devolus.vistoria2:id/text" && description.isNotBlank()) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                rows.add(Row(description, bounds, rank(description)))
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collect(child)
+            }
+        }
+        collect(recycler)
+        if (rows.size < 2) return true
+
+        val desired = rows.withIndex().sortedWith(compareBy<IndexedValue<Row>> { it.value.rank }.thenBy { it.index }).map { it.value }
+        val mismatch = rows.indices.firstOrNull { rows[it].description != desired[it].description }
+        if (mismatch == null) {
+            findById(root, "android:id/button1")?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            prefs.edit().putBoolean("reorder_gesture_running", false).putString("stage", "reordered").apply()
+            return true
+        }
+
+        val wanted = desired[mismatch].description
+        val source = rows.firstOrNull { it.description == wanted } ?: return true
+        val target = rows[mismatch]
+        if (source.bounds.isEmpty || target.bounds.isEmpty) return true
+
+        val path = android.graphics.Path().apply {
+            moveTo(source.bounds.centerX().toFloat(), source.bounds.centerY().toFloat())
+            lineTo(source.bounds.centerX().toFloat(), source.bounds.centerY().toFloat())
+            lineTo(target.bounds.centerX().toFloat(), target.bounds.centerY().toFloat())
+        }
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 900))
+            .build()
+        prefs.edit().putBoolean("reorder_gesture_running", true).putString("stage", "reordering").apply()
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: android.accessibilityservice.GestureDescription?) {
+                prefs.edit().putBoolean("reorder_gesture_running", false).apply()
+            }
+            override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
+                prefs.edit().putBoolean("reorder_gesture_running", false).putString("stage", "reorder_gesture_cancelled").apply()
+            }
+        }, null)
+        if (!dispatched) prefs.edit().putBoolean("reorder_gesture_running", false).putString("stage", "reorder_gesture_failed").apply()
+        return true
     }
 
     private fun findById(root: AccessibilityNodeInfo, wanted: String): AccessibilityNodeInfo? {
