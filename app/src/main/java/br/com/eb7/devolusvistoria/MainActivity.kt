@@ -58,6 +58,7 @@ fun InspectionScreen(context: Context) {
     var detectedItems by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var itemsJson by remember { mutableStateOf("[]") }
     var status by remember { mutableStateOf("Selecione uma foto para começar.") }
+    var diagnostic by remember { mutableStateOf("ETAPA: aguardando_foto") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -73,8 +74,11 @@ fun InspectionScreen(context: Context) {
         if (uri != null) {
             try {
                 preview = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                status = "Foto selecionada. Toque em Analisar com IA."
-            } catch (_: Exception) {
+                val bitmap = preview
+                diagnostic = if (bitmap != null) "ETAPA: foto_carregada\\nURI: $uri\\nDimensões: ${bitmap.width} x ${bitmap.height}\\nBytes: ${bitmap.byteCount}\\nChave Gemini configurada: ${apiKey.isNotBlank()}" else "ETAPA: foto_nao_decodificada\\nURI: $uri"
+                status = if (bitmap != null) "Foto selecionada. Toque em Analisar com IA." else "Foto escolhida, mas não foi possível decodificá-la."
+            } catch (e: Exception) {
+                diagnostic = "ETAPA: erro_ao_carregar_foto\\nURI: $uri\\nERRO: ${e.javaClass.simpleName}: ${e.message}"
                 status = "Não foi possível abrir essa foto."
             }
         }
@@ -83,10 +87,12 @@ fun InspectionScreen(context: Context) {
     fun analyzePhoto() {
         val uri = photo
         if (uri == null) {
+            diagnostic = "ETAPA: analise_bloqueada - nenhuma foto selecionada"
             status = "Primeiro escolha uma foto."
             return
         }
         if (apiKey.isBlank()) {
+            diagnostic = "ETAPA: analise_bloqueada - chave Gemini vazia"
             status = "Informe sua chave da Gemini API para ativar a IA."
             return
         }
@@ -96,16 +102,18 @@ fun InspectionScreen(context: Context) {
         val snapshotIsFresh = snapshotAt > 0L && snapshotAge in 0..900000L &&
             autofillPrefs.getString("dump_package", "") == "com.devolus.vistoria2"
         if (!snapshotIsFresh) {
+            diagnostic = "ETAPA: analise_bloqueada_por_lista\\nFoto selecionada: sim\\nSnapshot Devolus recente: não\\nData snapshot: $snapshotAt\\nPacote: ${autofillPrefs.getString("dump_package", "vazio")}\\nA IA NÃO foi chamada nesta tentativa."
             status = "Para evitar duplicações, abra o ambiente correto no Devolus, aguarde a lista de itens aparecer e volte ao EB7. Depois toque em Analisar novamente."
             return
         }
         val existingCount = try { JSONArray(autofillPrefs.getString("existing_descriptions", "[]").orEmpty()).length() } catch (_: Exception) { 0 }
         busy = true
+        diagnostic = "ETAPA: iniciando_analise\\nFoto: selecionada\\nItens existentes: $existingCount\\nModelo: gemini-3.5-flash-lite"
         status = "A IA está analisando a foto e comparando com $existingCount item(ns) já cadastrados..."
         scope.launch {
             try {
                 val existingDescriptions = try { JSONArray(autofillPrefs.getString("existing_descriptions", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
-                val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim(), existingDescriptions) }
+                val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim(), existingDescriptions) { diagnostic = it } }
                 val sourceItems = result.optJSONArray("itens") ?: JSONArray().put(result)
                 val normalizedItems = mutableListOf<JSONObject>()
                 for (i in 0 until sourceItems.length()) {
@@ -168,6 +176,7 @@ fun InspectionScreen(context: Context) {
                     .map { it.value }
                 detectedItems = orderedItems
                 itemsJson = JSONArray(orderedItems).toString()
+                diagnostic += "\\nItens reconhecidos pela IA: ${sourceItems.length()}\\nItens válidos: ${normalizedItems.size}\\nItens únicos: ${uniqueDetectedItems.size}\\nItens novos: ${orderedItems.size}\\nORDEM FINAL: " + orderedItems.mapIndexed { index, entry -> "${index + 1}. ${entry.optString("item")} (${entry.optString("material")})" }.joinToString(" | ")
                 val first = orderedItems.firstOrNull()
                 item = first?.optString("item").orEmpty()
                 material = first?.optString("material").orEmpty()
@@ -180,6 +189,7 @@ fun InspectionScreen(context: Context) {
                     else -> "Análise concluída: ${orderedItems.size} item(ns) novo(s) de ${uniqueDetectedItems.size} reconhecido(s) únicos. Os já cadastrados e os repetidos na foto foram ignorados."
                 }
             } catch (e: Exception) {
+                diagnostic = "ETAPA: erro_na_analise\\nERRO: ${e.javaClass.simpleName}: ${e.message ?: "sem mensagem"}"
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
             } finally {
                 busy = false
@@ -235,6 +245,13 @@ fun InspectionScreen(context: Context) {
         }
 
         Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+
+        OutlinedButton(onClick = {
+            val report = "EB7 - DIAGNÓSTICO DA IA\\nCapturado: " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()) + "\\nStatus: $status\\n\\n$diagnostic"
+            val clipboard = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico EB7", report))
+            status = "Diagnóstico EB7 copiado. Cole aqui no ChatGPT."
+        }, modifier = Modifier.fillMaxWidth()) { Text("Copiar diagnóstico do EB7") }
 
         if (detectedItems.isNotEmpty()) {
             Text("Itens encontrados na foto (${detectedItems.size})", style = MaterialTheme.typography.titleMedium)
@@ -419,15 +436,17 @@ private fun isAlreadyRegistered(candidate: JSONObject, existing: JSONArray): Boo
     return false
 }
 
-private fun callGemini(context: Context, uri: Uri, apiKey: String, existingDescriptions: JSONArray): JSONObject {
+private fun callGemini(context: Context, uri: Uri, apiKey: String, existingDescriptions: JSONArray, onDiagnostic: (String) -> Unit): JSONObject {
     val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-        ?: throw IllegalStateException("foto inválida")
+        ?: throw IllegalStateException("foto inválida ao reabrir o arquivo")
+    onDiagnostic("ETAPA: imagem_decodificada\\nDimensões: ${bitmap.width} x ${bitmap.height}")
     val scaled = resizeBitmap(bitmap, 1600)
     val bytes = ByteArrayOutputStream().use { stream ->
         scaled.compress(Bitmap.CompressFormat.JPEG, 82, stream)
         stream.toByteArray()
     }
     val imageData = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    onDiagnostic("ETAPA: imagem_preparada\\nOriginal: ${bitmap.width} x ${bitmap.height}\\nJPEG: ${bytes.size} bytes\\nEnviando ao Gemini...")
 
     val existingContext = if (existingDescriptions.length() == 0) "Nenhum item existente foi lido da lista atual." else (0 until existingDescriptions.length()).mapNotNull { existingDescriptions.optString(it).takeIf { value -> value.isNotBlank() } }.joinToString("\n")
     val prompt = """
@@ -470,12 +489,15 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String, existingDescr
     try {
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
+        onDiagnostic("ETAPA: resposta_http\\nHTTP: $code\\nModelo: gemini-3.5-flash-lite")
         val responseText = (if (code in 200..299) connection.inputStream else connection.errorStream)
             ?.bufferedReader()?.use { it.readText() } ?: ""
         if (code !in 200..299) {
             val message = try { JSONObject(responseText).getJSONObject("error").optString("message") } catch (_: Exception) { "erro HTTP $code" }
-            throw IllegalStateException(message)
+            onDiagnostic("ETAPA: erro_http\\nHTTP: $code\\nMensagem: $message")
+            throw IllegalStateException("HTTP $code: $message")
         }
+        onDiagnostic("ETAPA: interpretando_resposta\\nBytes de resposta: ${responseText.length}")
         val response = JSONObject(responseText)
         val candidates = response.optJSONArray("candidates") ?: throw IllegalStateException("A IA não retornou candidatos.")
         val texts = mutableListOf<String>()
@@ -487,7 +509,8 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String, existingDescr
             }
         }
         val raw = texts.firstOrNull { it.contains("{") && it.contains("}") }
-            ?: throw IllegalStateException("A IA não retornou uma descrição em formato válido.")
+            ?: throw IllegalStateException("A IA respondeu, mas não retornou JSON válido. Texto: ${texts.joinToString(" ").take(400)}")
+        onDiagnostic("ETAPA: json_recebido\\nResposta: ${raw.take(1000)}")
         val start = raw.indexOf('{')
         val end = raw.lastIndexOf('}')
         if (start < 0 || end <= start) throw IllegalStateException("Resposta da IA sem dados reconhecíveis.")
