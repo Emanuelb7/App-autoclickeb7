@@ -402,7 +402,18 @@ private fun isAlreadyRegistered(candidate: JSONObject, existing: JSONArray): Boo
                 aliases.any { it.isNotBlank() && description.contains(it) }
             }
         }
-        val sameMaterial = material.isBlank() || material == "nao identificado" || description.contains(material) || (material == "polietileno" && description.contains("pvc"))
+        // Na lista do Devolus, muitas vezes o texto visível contém só o nome
+        // do item. Se houver material explícito, rejeita conflito conhecido;
+        // se não houver material na descrição, a categoria já identifica o item.
+        val knownMaterials = listOf("laminado", "porcelanato", "ceramica", "madeira", "polietileno", "pvc", "mdf", "alvenaria", "concreto", "gesso", "pedra", "metal", "ferro")
+        val candidateMaterial = when (material) {
+            "polietileno", "pvc" -> setOf("polietileno", "pvc")
+            else -> setOf(material)
+        }
+        val materialMentioned = knownMaterials.filter { description.contains(it) }
+        val sameMaterial = material.isBlank() || material == "nao identificado" ||
+            materialMentioned.isEmpty() || materialMentioned.any { it in candidateMaterial } ||
+            (material in setOf("polietileno", "pvc") && materialMentioned.any { it in setOf("polietileno", "pvc") })
         if (sameCategory && sameMaterial) return true
     }
     return false
