@@ -186,6 +186,9 @@ fun InspectionScreen(context: Context) {
                     .putString("material", material.lowercase().trim())
                     .putString("cor", color.lowercase().trim())
                     .putString("estado", condition.trim())
+                    .putInt("last_filled", 0)
+                    .putString("stage", "")
+                    .putString("accessibility_dump", "")
                     .putBoolean("pending", true)
                     .apply()
                 val launch = context.packageManager.getLaunchIntentForPackage("com.devolus.vistoria2")
@@ -208,6 +211,35 @@ fun InspectionScreen(context: Context) {
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Copiar descrição para o Devolus") }
+
+        Button(
+            onClick = {
+                val prefs = context.getSharedPreferences("eb7_autofill", Context.MODE_PRIVATE)
+                val dump = prefs.getString("accessibility_dump", "").orEmpty()
+                if (dump.isBlank()) {
+                    status = "Ainda não há diagnóstico. Ative o serviço EB7 e deixe o Devolus aberto na tela do formulário por alguns segundos."
+                } else {
+                    val stamp = prefs.getLong("dump_timestamp", 0L)
+                    val date = if (stamp > 0L) java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(stamp)) else "horário desconhecido"
+                    val report = "EB7 - DIAGNÓSTICO DEVOLUS\nCapturado: " + date + "\nEtapa: " + prefs.getString("stage", "") + "\nPreenchidos: " + prefs.getInt("last_filled", 0) + "\n\n" + dump
+                    val clipboard = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico Devolus", report))
+                    status = "Diagnóstico copiado. Volte aqui no ChatGPT e cole a mensagem."
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Copiar diagnóstico do Devolus") }
+
+        OutlinedButton(
+            onClick = {
+                context.getSharedPreferences("eb7_autofill", Context.MODE_PRIVATE).edit()
+                    .putBoolean("pending", false)
+                    .putString("stage", "stopped")
+                    .apply()
+                status = "Automação parada. Agora você pode fechar o formulário do Devolus normalmente."
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Parar automação EB7") }
 
         Text(
             "A IA sugere descrições com base apenas no que aparece na foto. Revise o resultado antes de usar na vistoria. A quantidade permanece vazia.",
