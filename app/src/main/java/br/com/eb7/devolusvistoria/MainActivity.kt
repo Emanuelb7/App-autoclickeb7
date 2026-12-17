@@ -187,6 +187,7 @@ fun InspectionScreen(context: Context) {
                     .putString("cor", color.lowercase().trim())
                     .putString("estado", condition.trim())
                     .putInt("last_filled", 0)
+                    .putBoolean("state_selected", false)
                     .putString("stage", "")
                     .putString("accessibility_dump", "")
                     .putBoolean("pending", true)
