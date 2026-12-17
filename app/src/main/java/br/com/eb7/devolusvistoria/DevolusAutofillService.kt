@@ -132,7 +132,7 @@ class DevolusAutofillService : AccessibilityService() {
         fun rank(description: String): Int {
             val value = normalize(description)
             return when {
-                value.contains("porta") || value.contains("batente") -> 0
+                value == "porta" || value == "batente" || value.startsWith("batente ") || value.startsWith("porta de ") || value.startsWith("porta em ") -> 0
                 value.contains("piso") -> 1
                 value.contains("rodape") -> 2
                 value.contains("parede") -> 3
