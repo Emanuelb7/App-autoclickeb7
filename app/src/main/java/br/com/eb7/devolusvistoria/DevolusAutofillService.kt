@@ -19,6 +19,7 @@ class DevolusAutofillService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         saveAccessibilityDump(root)
         if (handleReorderDialog(root, prefs)) return
+        if (ensureMainListOrder(root, prefs)) return
         if (!prefs.getBoolean("pending", false)) return
 
         val queue = try { JSONArray(prefs.getString("items_json", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
@@ -120,6 +121,66 @@ class DevolusAutofillService : AccessibilityService() {
                 prefs.edit().putString("stage", "ready_to_confirm").apply()
             }
         }
+    }
+
+    private fun ensureMainListOrder(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
+        // Na tela principal, confere a lista e abre o menu de reordenação sozinho
+        // somente quando a ordem desejada ainda não foi alcançada.
+        val list = findById(root, "com.devolus.vistoria2:id/list") ?: return false
+        val reorderButton = findById(root, "com.devolus.vistoria2:id/action_reordenar") ?: return false
+
+        fun normalize(value: String): String =
+            java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "").lowercase(java.util.Locale.ROOT)
+
+        fun rank(description: String): Int {
+            val value = normalize(description)
+            return when {
+                value == "porta" || value == "batente" || value.startsWith("batente ") ||
+                    value.startsWith("porta de ") || value.startsWith("porta em ") -> 0
+                value.contains("piso") -> 1
+                value.contains("rodape") -> 2
+                value.contains("parede") -> 3
+                value.contains("teto") || value.contains("forro") -> 4
+                else -> 5
+            }
+        }
+
+        val descriptions = mutableListOf<String>()
+        fun collect(node: AccessibilityNodeInfo) {
+            val id = try { node.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
+            if (id == "com.devolus.vistoria2:id/tv_descricao") {
+                node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { descriptions.add(it) }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collect(child)
+            }
+        }
+        collect(list)
+        if (descriptions.size < 2) {
+            prefs.edit().putLong("last_reorder_open_ms", 0L).apply()
+            return false
+        }
+
+        val desired = descriptions.withIndex()
+            .sortedWith(compareBy<IndexedValue<String>> { rank(it.value) }.thenBy { it.index })
+            .map { it.value }
+        if (descriptions == desired) {
+            prefs.edit().putLong("last_reorder_open_ms", 0L).apply()
+            return false
+        }
+
+        val now = System.currentTimeMillis()
+        val lastOpen = prefs.getLong("last_reorder_open_ms", 0L)
+        if (now - lastOpen < 4000L) return true
+
+        if (reorderButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            prefs.edit().putLong("last_reorder_open_ms", now)
+                .putString("stage", "reorder_auto_opened").apply()
+            return true
+        }
+        return false
     }
 
     private fun handleReorderDialog(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
