@@ -191,7 +191,18 @@ class DevolusAutofillService : AccessibilityService() {
         val startX = safeX(source.bounds)
         val startY = safeY(source.bounds)
         val destinationX = safeX(target.bounds)
-        val destinationY = safeY(target.bounds)
+        // Ao mover um item de baixo para cima, solta na metade superior da
+        // linha de destino para inserir ANTES dela. No sentido contrário,
+        // usa a metade inferior para inserir DEPOIS dela. Soltar no centro
+        // podia deixar a linha na posição errada ou não alterar a ordem.
+        val destinationEdge = if (sourceIndex > mismatch) {
+            target.bounds.top + (target.bounds.height() * 0.20f).toInt()
+        } else {
+            target.bounds.bottom - (target.bounds.height() * 0.20f).toInt()
+        }
+        val destinationY = destinationEdge.coerceIn(
+            recyclerBounds.top + inset, recyclerBounds.bottom - inset
+        ).toFloat()
         // Um traço imóvel mantém o dedo pressionado sem deslocar o item para
         // a borda de navegação do Android; o próximo Stroke continua o mesmo toque.
         val holdEndX = startX
