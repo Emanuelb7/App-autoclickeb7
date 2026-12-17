@@ -170,18 +170,31 @@ class DevolusAutofillService : AccessibilityService() {
         val target = rows[mismatch]
         if (source.bounds.isEmpty || target.bounds.isEmpty) return true
 
-        val path = android.graphics.Path().apply {
+        // O Devolus exige pressionar e segurar antes de iniciar o movimento.
+        val holdPath = android.graphics.Path().apply {
             moveTo(source.bounds.centerX().toFloat(), source.bounds.centerY().toFloat())
-            lineTo(source.bounds.centerX().toFloat(), source.bounds.centerY().toFloat())
+        }
+        val dragPath = android.graphics.Path().apply {
+            moveTo(source.bounds.centerX().toFloat(), source.bounds.centerY().toFloat())
             lineTo(target.bounds.centerX().toFloat(), target.bounds.centerY().toFloat())
         }
+        val hold = android.accessibilityservice.GestureDescription.StrokeDescription(
+            holdPath, 0, 650, true
+        )
+        val drag = hold.continueStroke(dragPath, 650, 550, false)
         val gesture = android.accessibilityservice.GestureDescription.Builder()
-            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 900))
+            .addStroke(hold)
+            .addStroke(drag)
             .build()
         prefs.edit().putBoolean("reorder_gesture_running", true).putString("stage", "reordering").apply()
         val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: android.accessibilityservice.GestureDescription?) {
                 prefs.edit().putBoolean("reorder_gesture_running", false).apply()
+                // Aguarda o RecyclerView atualizar e calcula a próxima movimentação.
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    val freshRoot = rootInActiveWindow
+                    if (freshRoot != null) handleReorderDialog(freshRoot, prefs)
+                }, 450)
             }
             override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
                 prefs.edit().putBoolean("reorder_gesture_running", false).putString("stage", "reorder_gesture_cancelled").apply()
