@@ -221,7 +221,21 @@ class DevolusAutofillService : AccessibilityService() {
             }
         }
         walk(root, 0)
+        val descriptions = JSONArray()
+        fun collectDescriptions(node: AccessibilityNodeInfo) {
+            val nodeId = try { node.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
+            if (nodeId == "com.devolus.vistoria2:id/tv_descricao") {
+                val value = node.text?.toString()?.trim().orEmpty()
+                if (value.isNotBlank()) descriptions.put(value)
+            }
+            for (i in 0 until node.childCount) {
+                val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+                collectDescriptions(child)
+            }
+        }
+        collectDescriptions(root)
         getSharedPreferences("eb7_autofill", MODE_PRIVATE).edit()
+            .putString("existing_descriptions", descriptions.toString())
             .putString("accessibility_dump", output.toString())
             .putLong("dump_timestamp", System.currentTimeMillis())
             .putString("dump_package", "com.devolus.vistoria2").apply()
