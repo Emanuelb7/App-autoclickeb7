@@ -105,7 +105,16 @@ fun InspectionScreen(context: Context) {
                     val detectedMaterial = detected.readText("material").ifBlank { "não identificado" }
                     val detectedColor = detected.readText("cor", "color").ifBlank { "não identificada" }
                     val electronic = detected.optBoolean("eletronico", detected.optBoolean("eletrico", false))
-                    val detectedCondition = if (electronic) "em bom estado funcionando" else when (detected.readText("estado", "condicao", "condição").trim().lowercase()) {
+                    val isWallOrCeiling = normalizedName.contains("parede", ignoreCase = true) ||
+                        normalizedName.contains("teto", ignoreCase = true) ||
+                        normalizedName.contains("forro", ignoreCase = true)
+                    val detectedCondition = if (isWallOrCeiling) {
+                        when (detected.readText("estado", "condicao", "condição").trim().lowercase()) {
+                            "pintura nova", "nova" -> "pintura nova"
+                            "pintura usada", "usada" -> "pintura usada"
+                            else -> "pintura usada"
+                        }
+                    } else if (electronic) "em bom estado funcionando" else when (detected.readText("estado", "condicao", "condição").trim().lowercase()) {
                         "pintura nova", "nova" -> "pintura nova"
                         "pintura usada", "usada" -> "pintura usada"
                         "novo", "em estado novo" -> "em estado novo"
@@ -304,7 +313,7 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
         PAREDES: registre como item "Parede" (uma entrada por parede/plano claramente distinguível na foto); identifique o material da parede, por exemplo alvenaria, concreto, madeira ou pedra, somente quando visualmente sustentado.
         TETO/FORRO: registre como item "Teto" ou "Forro" e identifique gesso, concreto, madeira, PVC ou outro material somente quando visualmente sustentado.
         PISO e RODAPÉ: registre separadamente quando forem visíveis e identificáveis; reconheça cerâmica, porcelanato, madeira, laminado, pedra etc. sem adivinhar.
-        Para cada superfície pintada (especialmente paredes e teto), avalie a aparência da pintura: use estado "pintura nova" quando a pintura aparentar recente, uniforme e sem sinais relevantes de uso; use "pintura usada" quando houver marcas de uso, desgaste, manchas, retoques ou perda de uniformidade. Se não houver evidência suficiente para decidir entre nova/usada, use "bom", "regular" ou "ruim" conforme o estado visual; não invente idade da pintura.
+        REGRA OBRIGATÓRIA PARA PAREDES, TETO E FORRO: no campo estado retorne exclusivamente "pintura nova" ou "pintura usada". Use "pintura nova" quando a pintura aparentar recente, uniforme e sem sinais relevantes de uso; use "pintura usada" quando houver marcas, desgaste, manchas, retoques ou perda de uniformidade. Se a evidência for inconclusiva, classifique conservadoramente como "pintura usada". Nunca use "bom", "regular", "ruim" ou outra expressão para parede, teto ou forro. Preencha a cor normalmente e mantenha o campo separado Pintura vazio.
         Para itens sem pintura, use estado "bom", "regular" ou "ruim" conforme danos visíveis. Para equipamentos elétricos/eletrônicos, use estado "bom".
         Não confunda cor com material. Material deve ser uma palavra simples minúscula (ex.: alvenaria, gesso, concreto, mdf, granito, metal, ferro, madeira, cerâmica); se não identificável, "não identificado". Cor deve ser uma palavra simples (ex.: branca, bege, cinza, preta, marrom); se não identificável, "não identificada".
         item: nome objetivo. Se identificar interruptor, use exatamente "tomadas e interruptores", nunca apenas "interruptor".
