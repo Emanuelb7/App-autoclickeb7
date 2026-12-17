@@ -325,8 +325,24 @@ fun InspectionScreen(context: Context) {
                     status = "Ainda não há diagnóstico. Ative o serviço EB7 e deixe o Devolus aberto na tela do formulário por alguns segundos."
                 } else {
                     val stamp = prefs.getLong("dump_timestamp", 0L)
-                    val date = if (stamp > 0L) java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(stamp)) else "horário desconhecido"
-                    val report = "EB7 - DIAGNÓSTICO DEVOLUS\nCapturado: " + date + "\nEtapa: " + prefs.getString("stage", "") + "\nPreenchidos: " + prefs.getInt("last_filled", 0) + "\n\n" + dump
+                    val dateFormat = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault())
+                    val date = if (stamp > 0L) dateFormat.format(java.util.Date(stamp)) else "horário desconhecido"
+                    val savedDescriptions = prefs.getString("existing_descriptions", "<ausente>").orEmpty()
+                    val savedCount = try { org.json.JSONArray(savedDescriptions).length() } catch (_: Exception) { -1 }
+                    val snapshotStamp = prefs.getLong("existing_descriptions_timestamp", 0L)
+                    val snapshotDate = if (snapshotStamp > 0L) dateFormat.format(java.util.Date(snapshotStamp)) else "nunca atualizado"
+                    val savedPreview = if (savedDescriptions.length > 1500) savedDescriptions.take(1500) + "...(cortado)" else savedDescriptions
+                    val report = "EB7 - DIAGNÓSTICO DEVOLUS\\nCapturado: " + date +
+                        "\\nEtapa: " + prefs.getString("stage", "") +
+                        "\\nPreenchidos: " + prefs.getInt("last_filled", 0) +
+                        "\\nLista salva no EB7: " + savedPreview +
+                        "\\nQuantidade salva: " + savedCount +
+                        "\\nOrigem da lista: " + prefs.getString("existing_descriptions_source", "não informada") +
+                        "\\nAtualização da lista: " + snapshotDate +
+                        "\\nPacote do dump: " + prefs.getString("dump_package", "não informado") +
+                        "\\nDump atualizado: " + date +
+                        "\\nAutomação pendente: " + prefs.getBoolean("pending", false) +
+                        "\\n\\n" + dump
                     val clipboard = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico Devolus", report))
                     status = "Diagnóstico copiado. Volte aqui no ChatGPT e cole a mensagem."
