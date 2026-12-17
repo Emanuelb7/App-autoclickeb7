@@ -19,10 +19,13 @@ class DevolusAutofillService : AccessibilityService() {
         saveAccessibilityDump(root)
         if (!prefs.getBoolean("pending", false)) return
 
-        val item = prefs.getString("item", "").orEmpty()
-        val material = prefs.getString("material", "").orEmpty()
-        val color = prefs.getString("cor", "").orEmpty()
-        val state = prefs.getString("estado", "").orEmpty()
+        val queue = try { JSONArray(prefs.getString("items_json", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
+        val itemIndex = prefs.getInt("item_index", 0).coerceAtLeast(0)
+        val queuedItem = if (queue.length() > itemIndex) queue.optJSONObject(itemIndex) else null
+        val item = queuedItem?.optString("item").orEmpty().ifBlank { prefs.getString("item", "").orEmpty() }
+        val material = queuedItem?.optString("material").orEmpty().ifBlank { prefs.getString("material", "").orEmpty() }
+        val color = queuedItem?.optString("cor").orEmpty().ifBlank { prefs.getString("cor", "").orEmpty() }
+        val state = queuedItem?.optString("estado").orEmpty().ifBlank { prefs.getString("estado", "").orEmpty() }
         // O menu do Spinner pode virar a janela ativa; tratar a opção antes de procurar o formulário.
         if (prefs.getString("stage", "").orEmpty() == "selecting_state") {
             val option = findStateOption(root, state)
@@ -48,6 +51,9 @@ class DevolusAutofillService : AccessibilityService() {
             }
             return
         }
+
+        val stageBeforeForm = prefs.getString("stage", "").orEmpty()
+        if (stageBeforeForm == "next_item" && findById(root, "com.devolus.vistoria2:id/actv_item") != null) return
 
         val itemField = findById(root, "com.devolus.vistoria2:id/actv_item")
         val materialField = findById(root, "com.devolus.vistoria2:id/actv_material")
@@ -93,8 +99,19 @@ class DevolusAutofillService : AccessibilityService() {
         if (filled == 3) {
             val ok = findById(root, "android:id/button1")
             if (ok?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
-                prefs.edit().putBoolean("pending", false).putString("stage", "completed")
-                    .putInt("last_filled", 4).putBoolean("state_selected", false).apply()
+                val nextIndex = itemIndex + 1
+                if (queue.length() > nextIndex) {
+                    prefs.edit().putInt("item_index", nextIndex)
+                        .putString("stage", "next_item")
+                        .putBoolean("state_selected", false)
+                        .putInt("last_filled", 0)
+                        .putLong("last_action_ms", System.currentTimeMillis())
+                        .apply()
+                } else {
+                    prefs.edit().putBoolean("pending", false).putString("stage", "completed")
+                        .putInt("last_filled", 4).putBoolean("state_selected", false)
+                        .putInt("item_index", queue.length()).apply()
+                }
             } else {
                 prefs.edit().putString("stage", "ready_to_confirm").apply()
             }
