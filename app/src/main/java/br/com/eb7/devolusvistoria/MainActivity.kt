@@ -90,11 +90,21 @@ fun InspectionScreen(context: Context) {
             status = "Informe sua chave da Gemini API para ativar a IA."
             return
         }
+        val autofillPrefs = context.getSharedPreferences("eb7_autofill", Context.MODE_PRIVATE)
+        val snapshotAt = autofillPrefs.getLong("dump_timestamp", 0L)
+        val snapshotAge = System.currentTimeMillis() - snapshotAt
+        val snapshotIsFresh = snapshotAt > 0L && snapshotAge in 0..900000L &&
+            autofillPrefs.getString("dump_package", "") == "com.devolus.vistoria2"
+        if (!snapshotIsFresh) {
+            status = "Para evitar duplicações, abra o ambiente correto no Devolus, aguarde a lista de itens aparecer e volte ao EB7. Depois toque em Analisar novamente."
+            return
+        }
+        val existingCount = try { JSONArray(autofillPrefs.getString("existing_descriptions", "[]").orEmpty()).length() } catch (_: Exception) { 0 }
         busy = true
-        status = "A IA está analisando a foto..."
+        status = "A IA está analisando a foto e comparando com $existingCount item(ns) já cadastrados..."
         scope.launch {
             try {
-                val existingDescriptions = try { JSONArray(context.getSharedPreferences("eb7_autofill", Context.MODE_PRIVATE).getString("existing_descriptions", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
+                val existingDescriptions = try { JSONArray(autofillPrefs.getString("existing_descriptions", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
                 val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim(), existingDescriptions) }
                 val sourceItems = result.optJSONArray("itens") ?: JSONArray().put(result)
                 val normalizedItems = mutableListOf<JSONObject>()
@@ -144,7 +154,15 @@ fun InspectionScreen(context: Context) {
                         else -> 5
                     }
                 }
-                val newOnlyItems = normalizedItems.filterNot { candidate -> isAlreadyRegistered(candidate, existingDescriptions) }
+                val uniqueDetectedItems = mutableListOf<JSONObject>()
+                for (candidate in normalizedItems) {
+                    if (uniqueDetectedItems.none { previous -> isSameDetectedItem(candidate, previous) }) {
+                        uniqueDetectedItems.add(candidate)
+                    }
+                }
+                val newOnlyItems = uniqueDetectedItems.filterNot { candidate ->
+                    isAlreadyRegistered(candidate, existingDescriptions)
+                }
                 val orderedItems = newOnlyItems.withIndex()
                     .sortedWith(compareBy<IndexedValue<JSONObject>> { inspectionOrder(it.value) }.thenBy { it.index })
                     .map { it.value }
@@ -156,10 +174,10 @@ fun InspectionScreen(context: Context) {
                 color = first?.optString("cor").orEmpty()
                 condition = first?.optString("estado").orEmpty()
                 status = when {
-                    normalizedItems.isEmpty() -> "A IA não identificou itens separados. Tente uma foto mais nítida."
-                    orderedItems.isEmpty() -> "Nenhum item novo: todos os itens reconhecidos já constam na lista deste ambiente. Nada será repetido."
+                    uniqueDetectedItems.isEmpty() -> "A IA não identificou itens separados. Tente uma foto mais nítida."
+                    orderedItems.isEmpty() -> "Nenhum item novo: os itens reconhecidos já constam na lista deste ambiente ou estavam repetidos na própria análise. Nada será cadastrado."
                     orderedItems.any { it.optString("estado").isBlank() } -> "Foram identificados ${orderedItems.size} itens novos, mas algum estado precisa ser conferido."
-                    else -> "Análise concluída: ${orderedItems.size} item(ns) novo(s) de ${normalizedItems.size} reconhecido(s). Os já cadastrados foram ignorados."
+                    else -> "Análise concluída: ${orderedItems.size} item(ns) novo(s) de ${uniqueDetectedItems.size} reconhecido(s) únicos. Os já cadastrados e os repetidos na foto foram ignorados."
                 }
             } catch (e: Exception) {
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
@@ -319,6 +337,39 @@ fun InspectionScreen(context: Context) {
     }
 }
 
+private fun isSameDetectedItem(first: JSONObject, second: JSONObject): Boolean {
+    fun norm(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "").lowercase(java.util.Locale.ROOT)
+        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+    fun category(value: String): String {
+        val name = norm(value)
+        return when {
+            name.contains("rodape") -> "rodape"
+            name.contains("piso") -> "piso"
+            name.contains("parede") -> "parede"
+            name.contains("teto") || name.contains("forro") -> "teto"
+            name.contains("porta") || name.contains("batente") -> "porta"
+            else -> ""
+        }
+    }
+    val firstName = norm(first.optString("item"))
+    val secondName = norm(second.optString("item"))
+    val firstMaterial = norm(first.optString("material"))
+    val secondMaterial = norm(second.optString("material"))
+    val firstCategory = category(firstName)
+    val secondCategory = category(secondName)
+    if (firstCategory.isNotBlank() && firstCategory == secondCategory) {
+        return firstMaterial.isBlank() || secondMaterial.isBlank() ||
+            firstMaterial == "nao identificado" || secondMaterial == "nao identificado" ||
+            firstMaterial == secondMaterial
+    }
+    val sameName = firstName == secondName || firstName.contains(secondName) || secondName.contains(firstName)
+    val sameMaterial = firstMaterial.isBlank() || secondMaterial.isBlank() ||
+        firstMaterial == "nao identificado" || secondMaterial == "nao identificado" ||
+        firstMaterial == secondMaterial
+    return sameName && sameMaterial
+}
+
 private fun isAlreadyRegistered(candidate: JSONObject, existing: JSONArray): Boolean {
     if (existing.length() == 0) return false
     fun norm(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
@@ -351,7 +402,7 @@ private fun isAlreadyRegistered(candidate: JSONObject, existing: JSONArray): Boo
                 aliases.any { it.isNotBlank() && description.contains(it) }
             }
         }
-        val sameMaterial = material.isBlank() || material == "nao identificado" || description.contains(material)
+        val sameMaterial = material.isBlank() || material == "nao identificado" || description.contains(material) || (material == "polietileno" && description.contains("pvc"))
         if (sameCategory && sameMaterial) return true
     }
     return false
