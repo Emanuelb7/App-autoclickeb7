@@ -278,14 +278,17 @@ class DevolusAutofillService : AccessibilityService() {
         // espera do toque longo antes de levar o mesmo dedo até o destino.
         val dragPath = android.graphics.Path().apply {
             moveTo(startX, startY)
-            for (i in 0 until 80) {
+            // Mantém o dedo praticamente parado antes de arrastar.
+            // O comprimento acumulado desse micro movimento reserva a maior
+            // parte do gesto para o toque longo, sem ultrapassar 1 px de desvio.
+            for (i in 0 until 320) {
                 lineTo(if (i % 2 == 0) startX + 1f else startX, startY)
             }
             lineTo(startX, (startY + destinationY) / 2f)
             lineTo(destinationX, destinationY)
         }
         val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
-            dragPath, 0, 1800, false
+            dragPath, 0, 1700, false
         )
         val gesture = android.accessibilityservice.GestureDescription.Builder()
             .addStroke(stroke)
