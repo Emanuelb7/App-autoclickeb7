@@ -165,23 +165,33 @@ class DevolusAutofillService : AccessibilityService() {
             return true
         }
 
-        val wanted = desired[mismatch].description
-        val source = rows.firstOrNull { it.description == wanted } ?: return true
+        val wantedRow = desired[mismatch]
+        val sourceIndex = rows.indexOfFirst { it === wantedRow }
+        if (sourceIndex < 0) return true
+        val source = rows[sourceIndex]
         val target = rows[mismatch]
         if (source.bounds.isEmpty || target.bounds.isEmpty) return true
 
-        // O Devolus exige pressionar e segurar antes de iniciar o movimento.
+        // Simula o toque longo com pequeno deslocamento e depois arrasta
+        // lentamente até a região superior do item de destino.
+        val startX = source.bounds.centerX().toFloat()
+        val startY = source.bounds.centerY().toFloat()
+        val pressedX = startX + 2f
+        val destinationX = target.bounds.centerX().toFloat()
+        val destinationY = (target.bounds.top + target.bounds.height() / 3).toFloat()
         val holdPath = android.graphics.Path().apply {
-            moveTo(source.bounds.centerX().toFloat(), source.bounds.centerY().toFloat())
+            moveTo(startX, startY)
+            lineTo(pressedX, startY)
         }
         val dragPath = android.graphics.Path().apply {
-            moveTo(source.bounds.centerX().toFloat(), source.bounds.centerY().toFloat())
-            lineTo(target.bounds.centerX().toFloat(), target.bounds.centerY().toFloat())
+            moveTo(pressedX, startY)
+            lineTo(pressedX, startY - 2f)
+            lineTo(destinationX, destinationY)
         }
         val hold = android.accessibilityservice.GestureDescription.StrokeDescription(
-            holdPath, 0, 650, true
+            holdPath, 0, 800, true
         )
-        val drag = hold.continueStroke(dragPath, 650, 550, false)
+        val drag = hold.continueStroke(dragPath, 800, 900, false)
         val gesture = android.accessibilityservice.GestureDescription.Builder()
             .addStroke(hold)
             .addStroke(drag)
