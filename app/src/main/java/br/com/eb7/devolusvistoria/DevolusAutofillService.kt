@@ -23,6 +23,15 @@ class DevolusAutofillService : AccessibilityService() {
         val material = prefs.getString("material", "").orEmpty()
         val color = prefs.getString("cor", "").orEmpty()
         val state = prefs.getString("estado", "").orEmpty()
+        // O menu do Spinner pode virar a janela ativa; tratar a opção antes de procurar o formulário.
+        if (prefs.getString("stage", "").orEmpty() == "selecting_state") {
+            val option = findStateOption(root, state)
+            if (option != null && option.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                prefs.edit().putBoolean("state_selected", true).putString("stage", "state_selected").apply()
+            }
+            return
+        }
+
         val itemField = findById(root, "com.devolus.vistoria2:id/actv_item")
         val materialField = findById(root, "com.devolus.vistoria2:id/actv_material")
         val colorField = findById(root, "com.devolus.vistoria2:id/actv_cor")
