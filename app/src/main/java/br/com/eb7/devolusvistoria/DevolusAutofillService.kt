@@ -27,10 +27,13 @@ class DevolusAutofillService : AccessibilityService() {
             (hasLabel(root, listOf("item")) || hasLabel(root, listOf("descrição")))
 
         if (!formVisible) {
-            // Na lista do ambiente, tenta acionar o botão de adicionar item.
+            // Aciona o botão + apenas uma vez. Evita cliques repetidos
+            // enquanto o formulário está abrindo ou permanece na tela.
+            val stage = prefs.getString("stage", "").orEmpty()
+            if (stage == "waiting_form" || stage == "filling_form") return
+
             val add = findAddButton(root)
-            if (add != null) {
-                add.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (add != null && add.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 prefs.edit().putString("stage", "waiting_form").apply()
             }
             return
