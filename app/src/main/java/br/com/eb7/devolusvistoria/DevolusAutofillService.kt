@@ -176,7 +176,8 @@ class DevolusAutofillService : AccessibilityService() {
         if (now - lastOpen < 4000L) return true
 
         if (reorderButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            prefs.edit().putLong("last_reorder_open_ms", now)
+            prefs.edit().putBoolean("reorder_auto_mode", true)
+                .putLong("last_reorder_open_ms", now)
                 .putString("stage", "reorder_auto_opened").apply()
             return true
         }
@@ -185,6 +186,10 @@ class DevolusAutofillService : AccessibilityService() {
 
     private fun handleReorderDialog(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
         val recycler = findById(root, "com.devolus.vistoria2:id/recyclerView") ?: return false
+        // Se o usuário abriu as três barrinhas manualmente, não interferir:
+        // mantém o diálogo aberto para que ele possa arrastar os itens.
+        // A automação só atua quando o próprio EB7 abriu o diálogo.
+        if (!prefs.getBoolean("reorder_auto_mode", false)) return true
         if (prefs.getBoolean("reorder_gesture_running", false)) return true
 
         data class Row(val description: String, val bounds: Rect, val rank: Int)
@@ -235,6 +240,7 @@ class DevolusAutofillService : AccessibilityService() {
         if (mismatch == null) {
             findById(root, "android:id/button1")?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             prefs.edit().putBoolean("reorder_gesture_running", false)
+                .putBoolean("reorder_auto_mode", false)
                 .putString("stage", "reordered").apply()
             return true
         }
