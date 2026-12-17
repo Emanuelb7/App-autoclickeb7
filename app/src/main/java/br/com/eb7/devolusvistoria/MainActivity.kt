@@ -126,9 +126,26 @@ fun InspectionScreen(context: Context) {
                     normalizedItems.add(JSONObject().put("item", normalizedName).put("material", detectedMaterial)
                         .put("cor", detectedColor).put("estado", detectedCondition).put("eletronico", electronic))
                 }
-                detectedItems = normalizedItems
-                itemsJson = JSONArray(normalizedItems).toString()
-                val first = normalizedItems.firstOrNull()
+                // Ordem padrão da vistoria: porta, piso, rodapé, parede, teto/forro.
+                // Mantém a ordem original entre itens da mesma categoria e deixa os demais depois.
+                fun inspectionOrder(entry: JSONObject): Int {
+                    val name = entry.optString("item").lowercase()
+                        .replace("á", "a").replace("ã", "a").replace("é", "e")
+                    return when {
+                        name.contains("porta") || name.contains("batente") -> 0
+                        name.contains("piso") -> 1
+                        name.contains("rodape") -> 2
+                        name.contains("parede") -> 3
+                        name.contains("teto") || name.contains("forro") -> 4
+                        else -> 5
+                    }
+                }
+                val orderedItems = normalizedItems.withIndex()
+                    .sortedWith(compareBy<IndexedValue<JSONObject>> { inspectionOrder(it.value) }.thenBy { it.index })
+                    .map { it.value }
+                detectedItems = orderedItems
+                itemsJson = JSONArray(orderedItems).toString()
+                val first = orderedItems.firstOrNull()
                 item = first?.optString("item").orEmpty()
                 material = first?.optString("material").orEmpty()
                 color = first?.optString("cor").orEmpty()
@@ -312,12 +329,13 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
         LEIA A FOTO INTEIRA e identifique todos os elementos visíveis que possam ser cadastrados separadamente: paredes, teto/forro, piso, rodapé, portas, batentes, janelas, vidros, grades, tomadas e interruptores, luminárias, móveis, louças, metais, equipamentos e demais objetos.
         PAREDES: registre como item "Parede" (uma entrada por parede/plano claramente distinguível na foto); identifique o material da parede, por exemplo alvenaria, concreto, madeira ou pedra, somente quando visualmente sustentado.
         TETO/FORRO: registre como item "Teto" ou "Forro" e identifique gesso, concreto, madeira, PVC ou outro material somente quando visualmente sustentado.
-        PISO e RODAPÉ: registre separadamente quando forem visíveis e identificáveis; reconheça cerâmica, porcelanato, madeira, laminado, pedra etc. sem adivinhar.
+        PISO e RODAPÉ: examine com atenção a faixa inferior da foto e a junção entre piso e parede. O RODAPÉ é uma peça/faixa contínua instalada junto à base da parede, acima do piso; mesmo que apareça parcialmente, cadastre-o separadamente quando houver evidência visual. Não deixe passar rodapé visível. Identifique o material do rodapé como madeira, polietileno, cerâmica, porcelanato, MDF, PVC ou outro somente quando visualmente sustentado; se não der para distinguir, use "não identificado". Identifique o piso separadamente como laminado, cerâmica, porcelanato, madeira, pedra etc. Não confunda rodapé com soleira, guarnição da porta, sombra ou simples encontro do piso com a parede. Registre portas/folhas e batentes como item de porta quando visíveis. Use nomes padronizados no campo item: "Porta", "Piso", "Rodapé", "Parede", "Teto" ou "Forro"; material fica no campo Material (ex.: Piso + laminado; Rodapé + polietileno).
         REGRA OBRIGATÓRIA PARA PAREDES, TETO E FORRO: no campo estado retorne exclusivamente "pintura nova" ou "pintura usada". Use "pintura nova" quando a pintura aparentar recente, uniforme e sem sinais relevantes de uso; use "pintura usada" quando houver marcas, desgaste, manchas, retoques ou perda de uniformidade. Se a evidência for inconclusiva, classifique conservadoramente como "pintura usada". Nunca use "bom", "regular", "ruim" ou outra expressão para parede, teto ou forro. Preencha a cor normalmente e mantenha o campo separado Pintura vazio.
         Para itens sem pintura, use estado "bom", "regular" ou "ruim" conforme danos visíveis. Para equipamentos elétricos/eletrônicos, use estado "bom".
         Não confunda cor com material. Material deve ser uma palavra simples minúscula (ex.: alvenaria, gesso, concreto, mdf, granito, metal, ferro, madeira, cerâmica); se não identificável, "não identificado". Cor deve ser uma palavra simples (ex.: branca, bege, cinza, preta, marrom); se não identificável, "não identificada".
         item: nome objetivo. Se identificar interruptor, use exatamente "tomadas e interruptores", nunca apenas "interruptor".
         eletronico: true para equipamentos elétricos/eletrônicos, como ventilador, luminária, televisão, lâmpada, aparelho e eletrodoméstico; caso contrário false.
+        ORDEM OBRIGATÓRIA DE CADASTRO: retorne os itens nesta ordem sempre que forem identificados na foto: 1) Porta (incluindo batente quando for parte identificável da porta), 2) Piso, 3) Rodapé, 4) Parede, 5) Teto/Forro. Itens de outras categorias vêm depois desses cinco grupos. Dentro de cada grupo, mantenha a ordem em que aparecem na foto. A ordem também será reforçada pelo aplicativo antes de enviar ao Devolus.
         Não divida um único objeto em partes, não repita itens e não cadastre sombras, reflexos, objetos sem identificação segura ou o ambiente inteiro como um item. Paredes diferentes podem ser entradas separadas somente quando forem planos distintos claramente visíveis.
         Não informe quantidade, não preencha o campo Pintura separado nem Complemento. A classificação "pintura nova/usada" deve ir no campo Estado. Não presuma o que está fora da foto.
         Exemplo: {"itens":[{"item":"Parede","material":"alvenaria","cor":"branca","estado":"pintura usada","eletronico":false},{"item":"Teto","material":"gesso","cor":"branca","estado":"pintura nova","eletronico":false},{"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true}]}
