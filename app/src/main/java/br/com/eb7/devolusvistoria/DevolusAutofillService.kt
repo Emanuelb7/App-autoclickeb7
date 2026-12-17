@@ -11,65 +11,79 @@ class DevolusAutofillService : AccessibilityService() {
         if (!prefs.getBoolean("pending", false)) return
         val root = rootInActiveWindow ?: return
 
-        val nodes = mutableListOf<AccessibilityNodeInfo>()
-        collect(root, nodes)
-        val targets = mapOf(
-            "item" to listOf("item", "descrição do item", "descrição"),
-            "material" to listOf("material"),
-            "cor" to listOf("cor"),
-            "estado" to listOf("estado", "condição")
+        val targets = listOf(
+            Target("item", listOf("item", "descrição do item", "descrição")),
+            Target("material", listOf("material")),
+            Target("cor", listOf("cor")),
+            Target("estado", listOf("estado", "condição"))
         )
+
         var filled = 0
-        for ((key, labels) in targets) {
-            val value = prefs.getString(key, "").orEmpty()
+        for (target in targets) {
+            val value = prefs.getString(target.key, "").orEmpty()
             if (value.isBlank()) continue
-            val labelIndex = nodes.indexOfFirst { node ->
-                val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: node.hintText?.toString() ?: "")
-                    .trim().lowercase()
-                labels.any { label == it || label.startsWith("$it:") || label.startsWith("$it ") }
-            }
-            if (labelIndex < 0) continue
-            val candidate = findEditableNear(nodes, labelIndex)
-            if (candidate != null && setText(candidate, value)) filled++
+
+            val label = findLabel(root, target.labels) ?: continue
+            // Só preenche um campo editável associado ao próprio rótulo.
+            // Não procura campos seguintes na tela: isso evita escrever Estado em Complemento.
+            val editable = findEditableInSameField(label)
+            if (editable != null && setText(editable, value)) filled++
         }
-        if (filled >= 3) {
-            prefs.edit().putBoolean("pending", false).putInt("last_filled", filled).apply()
+
+        prefs.edit().putInt("last_filled", filled).apply()
+        if (filled == targets.count { prefs.getString(it.key, "").orEmpty().isNotBlank() }) {
+            prefs.edit().putBoolean("pending", false).apply()
         }
     }
 
-    private fun collect(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
-        out.add(node)
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            collect(child, out)
-        }
+    private data class Target(val key: String, val labels: List<String>)
+
+    private fun nodeLabel(node: AccessibilityNodeInfo): String {
+        return (node.text?.toString() ?: node.contentDescription?.toString()
+            ?: node.hintText?.toString() ?: "").trim().lowercase()
     }
 
-    private fun findEditableNear(nodes: List<AccessibilityNodeInfo>, labelIndex: Int): AccessibilityNodeInfo? {
-        val label = nodes[labelIndex]
-        if (label.isEditable) return label
-        val parent = label.parent
-        if (parent != null && parent.childCount in 1..5) {
-            val local = findEditable(parent)
-            if (local != null) return local
-        }
-        for (i in labelIndex + 1 until minOf(nodes.size, labelIndex + 6)) {
-            if (nodes[i].isEditable) return nodes[i]
-            val nextLabel = (nodes[i].text?.toString() ?: nodes[i].contentDescription?.toString() ?: "")
-                .trim().lowercase()
-            if (nextLabel in listOf("item", "material", "pintura", "cor", "estado", "complemento", "quantidade")) break
+    private fun findLabel(root: AccessibilityNodeInfo, labels: List<String>): AccessibilityNodeInfo? {
+        if (labels.any { nodeLabel(root) == it || nodeLabel(root).startsWith("$it:") }) return root
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val found = findLabel(child, labels)
+            if (found != null) return found
         }
         return null
+    }
+
+    private fun findEditableInSameField(label: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (label.isEditable) return label
+        val parent = label.parent ?: return null
+        // Campo só é considerado associado quando o rótulo e o editor compartilham
+        // o mesmo contêiner imediato. Sem associação clara, não arrisca preencher.
+        var editable: AccessibilityNodeInfo? = null
+        for (i in 0 until parent.childCount) {
+            val child = parent.getChild(i) ?: continue
+            if (child.isEditable) {
+                if (editable != null) return null
+                editable = child
+            }
+            val nested = findEditable(child)
+            if (nested != null) {
+                if (editable != null) return null
+                editable = nested
+            }
+        }
+        return editable
     }
 
     private fun findEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         if (node.isEditable) return node
+        var found: AccessibilityNodeInfo? = null
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val result = findEditable(child)
-            if (result != null) return result
+            val candidate = findEditable(child) ?: continue
+            if (found != null) return null
+            found = candidate
         }
-        return null
+        return found
     }
 
     private fun setText(node: AccessibilityNodeInfo, value: String): Boolean {
