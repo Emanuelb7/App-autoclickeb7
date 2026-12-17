@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
 
 class DevolusAutofillService : AccessibilityService() {
     override fun onServiceConnected() {
@@ -53,13 +54,15 @@ class DevolusAutofillService : AccessibilityService() {
         }
 
         val stageBeforeForm = prefs.getString("stage", "").orEmpty()
-        if (stageBeforeForm == "next_item" && findById(root, "com.devolus.vistoria2:id/actv_item") != null) return
-
         val itemField = findById(root, "com.devolus.vistoria2:id/actv_item")
         val materialField = findById(root, "com.devolus.vistoria2:id/actv_material")
         val colorField = findById(root, "com.devolus.vistoria2:id/actv_cor")
         val stateSpinner = findById(root, "com.devolus.vistoria2:id/s_estado")
         val formVisible = itemField != null && materialField != null && stateSpinner != null
+
+        if (formVisible && stageBeforeForm == "next_item") {
+            prefs.edit().putString("stage", "filling_form").putBoolean("state_selected", false).apply()
+        }
 
         if (!formVisible) {
             val stage = prefs.getString("stage", "").orEmpty()
