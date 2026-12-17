@@ -126,13 +126,14 @@ class DevolusAutofillService : AccessibilityService() {
         val recycler = findById(root, "com.devolus.vistoria2:id/recyclerView") ?: return false
         if (prefs.getBoolean("reorder_gesture_running", false)) return true
 
-        data class Row(val description: String, val bounds: Rect, val rank: Int, val node: AccessibilityNodeInfo)
+        data class Row(val description: String, val bounds: Rect, val rank: Int)
         fun normalize(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "").lowercase(java.util.Locale.ROOT)
         fun rank(description: String): Int {
             val value = normalize(description)
             return when {
-                value == "porta" || value == "batente" || value.startsWith("batente ") || value.startsWith("porta de ") || value.startsWith("porta em ") -> 0
+                value == "porta" || value == "batente" || value.startsWith("batente ") ||
+                    value.startsWith("porta de ") || value.startsWith("porta em ") -> 0
                 value.contains("piso") -> 1
                 value.contains("rodape") -> 2
                 value.contains("parede") -> 3
@@ -140,14 +141,13 @@ class DevolusAutofillService : AccessibilityService() {
                 else -> 5
             }
         }
+
         val rows = mutableListOf<Row>()
         fun collect(node: AccessibilityNodeInfo) {
             val id = try { node.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
             val description = node.text?.toString()?.trim().orEmpty()
             if (id == "com.devolus.vistoria2:id/text" && description.isNotBlank()) {
                 val bounds = Rect()
-                // O TextView ocupa só parte da linha. O gesto precisa começar no
-                // contêiner inteiro usado pelo RecyclerView para reconhecer o item.
                 val parent = try { node.parent } catch (_: Exception) { null }
                 val parentId = try { parent?.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
                 if (parent != null && parentId == "com.devolus.vistoria2:id/rl_simple_list") {
@@ -155,7 +155,7 @@ class DevolusAutofillService : AccessibilityService() {
                 } else {
                     node.getBoundsInScreen(bounds)
                 }
-                rows.add(Row(description, bounds, rank(description), node))
+                rows.add(Row(description, bounds, rank(description)))
             }
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
@@ -165,11 +165,16 @@ class DevolusAutofillService : AccessibilityService() {
         collect(recycler)
         if (rows.size < 2) return true
 
-        val desired = rows.withIndex().sortedWith(compareBy<IndexedValue<Row>> { it.value.rank }.thenBy { it.index }).map { it.value }
+        // Recalcula toda a lista atual sempre que o diálogo abre: uma porta
+        // cadastrada numa foto posterior sobe para o primeiro lugar.
+        val desired = rows.withIndex()
+            .sortedWith(compareBy<IndexedValue<Row>> { it.value.rank }.thenBy { it.index })
+            .map { it.value }
         val mismatch = rows.indices.firstOrNull { rows[it].description != desired[it].description }
         if (mismatch == null) {
             findById(root, "android:id/button1")?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            prefs.edit().putBoolean("reorder_gesture_running", false).putString("stage", "reordered").apply()
+            prefs.edit().putBoolean("reorder_gesture_running", false)
+                .putString("stage", "reordered").apply()
             return true
         }
 
@@ -180,21 +185,17 @@ class DevolusAutofillService : AccessibilityService() {
         val target = rows[mismatch]
         if (source.bounds.isEmpty || target.bounds.isEmpty) return true
 
-        // Mantém um único toque contínuo: primeiro segura sobre a linha e,
-        // em seguida, continua o mesmo gesto até a posição de destino.
-        // ACTION_LONG_CLICK no TextView não inicia o arraste do RecyclerView.
         val recyclerBounds = Rect()
         recycler.getBoundsInScreen(recyclerBounds)
         val inset = 18
-        fun safeX(rect: Rect): Float = rect.centerX().coerceIn(recyclerBounds.left + inset, recyclerBounds.right - inset).toFloat()
-        fun safeY(rect: Rect): Float = rect.centerY().coerceIn(recyclerBounds.top + inset, recyclerBounds.bottom - inset).toFloat()
+        fun safeX(rect: Rect): Float =
+            rect.centerX().coerceIn(recyclerBounds.left + inset, recyclerBounds.right - inset).toFloat()
+        fun safeY(rect: Rect): Float =
+            rect.centerY().coerceIn(recyclerBounds.top + inset, recyclerBounds.bottom - inset).toFloat()
+
         val startX = safeX(source.bounds)
         val startY = safeY(source.bounds)
         val destinationX = safeX(target.bounds)
-        // Ao mover um item de baixo para cima, solta na metade superior da
-        // linha de destino para inserir ANTES dela. No sentido contrário,
-        // usa a metade inferior para inserir DEPOIS dela. Soltar no centro
-        // podia deixar a linha na posição errada ou não alterar a ordem.
         val destinationEdge = if (sourceIndex > mismatch) {
             target.bounds.top + (target.bounds.height() * 0.20f).toInt()
         } else {
@@ -203,86 +204,62 @@ class DevolusAutofillService : AccessibilityService() {
         val destinationY = destinationEdge.coerceIn(
             recyclerBounds.top + inset, recyclerBounds.bottom - inset
         ).toFloat()
-        // Um traço imóvel mantém o dedo pressionado sem deslocar o item para
-        // a borda de navegação do Android; o próximo Stroke continua o mesmo toque.
-        val holdEndX = startX
-        val holdPath = android.graphics.Path().apply {
-            moveTo(startX, startY)
-            lineTo(holdEndX, startY)
-        }
-        val firstStroke = android.accessibilityservice.GestureDescription.StrokeDescription(
-            holdPath, 0, 700, true
-        )
+
+        // Um único dispatch: o Android cancela um gesto anterior quando recebe
+        // outro dispatchGesture, o que interrompia a continuação do arraste.
+        // Pequenos movimentos de 1 px ficam abaixo do touch-slop e simulam a
+        // espera do toque longo antes de levar o mesmo dedo até o destino.
         val dragPath = android.graphics.Path().apply {
-            moveTo(holdEndX, startY)
-            // Ponto intermediário mantém o movimento dentro da área da lista
-            // e ajuda o RecyclerView a reconhecer o arraste vertical.
-            lineTo(holdEndX, (startY + destinationY) / 2f)
+            moveTo(startX, startY)
+            for (i in 0 until 180) {
+                lineTo(if (i % 2 == 0) startX + 1f else startX, startY)
+            }
+            lineTo(startX, (startY + destinationY) / 2f)
             lineTo(destinationX, destinationY)
         }
-        val continuation = firstStroke.continueStroke(dragPath, 0, 2200, false)
-        val holdGesture = android.accessibilityservice.GestureDescription.Builder()
-            .addStroke(firstStroke)
-            .build()
-        val dragGesture = android.accessibilityservice.GestureDescription.Builder()
-            .addStroke(continuation)
+        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
+            dragPath, 0, 3000, false
+        )
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(stroke)
             .build()
 
         prefs.edit().putBoolean("reorder_gesture_running", true)
-            .putString("stage", "reorder_long_press")
-            .putString("reorder_coordinates", "${startX.toInt()},${startY.toInt()}->${destinationX.toInt()},${destinationY.toInt()}")
+            .putString("stage", "reorder_single_gesture")
+            .putString("reorder_coordinates",
+                "\${startX.toInt()},\${startY.toInt()}->\${destinationX.toInt()},\${destinationY.toInt()}")
             .apply()
-        val active = rootInActiveWindow
-        if (active?.packageName?.toString() != "com.devolus.vistoria2") {
+
+        if (rootInActiveWindow?.packageName?.toString() != "com.devolus.vistoria2") {
             prefs.edit().putBoolean("reorder_gesture_running", false)
-                .putString("stage", "reorder_window_lost_before_hold").apply()
+                .putString("stage", "reorder_window_lost_before_gesture").apply()
             return true
         }
-        val holdDispatched = dispatchGesture(holdGesture, object : GestureResultCallback() {
+
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: android.accessibilityservice.GestureDescription?) {
-                val current = rootInActiveWindow
-                if (current?.packageName?.toString() != "com.devolus.vistoria2") {
-                    prefs.edit().putBoolean("reorder_gesture_running", false)
-                        .putString("stage", "reorder_window_lost_during_hold").apply()
-                    return
-                }
-                // Continua o mesmo toque imediatamente após a primeira Stroke.
-                // A pausa intermediária podia fazer o Android encerrar o ponteiro
-                // mantido pressionado pelo RecyclerView.
-                val stillActive = rootInActiveWindow
-                if (stillActive?.packageName?.toString() != "com.devolus.vistoria2") {
-                    prefs.edit().putBoolean("reorder_gesture_running", false)
-                        .putString("stage", "reorder_window_lost_before_drag").apply()
-                    return
-                }
-                val dragDispatched = dispatchGesture(dragGesture, object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: android.accessibilityservice.GestureDescription?) {
-                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                            val freshRoot = rootInActiveWindow
-                            if (freshRoot?.packageName?.toString() == "com.devolus.vistoria2") {
-                                prefs.edit().putBoolean("reorder_gesture_running", false).apply()
-                                handleReorderDialog(freshRoot, prefs)
-                            } else {
-                                prefs.edit().putBoolean("reorder_gesture_running", false)
-                                    .putString("stage", "reorder_window_lost").apply()
-                            }
-                        }, 500)
-                    }
-                    override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    val freshRoot = rootInActiveWindow
+                    if (freshRoot?.packageName?.toString() == "com.devolus.vistoria2") {
+                        prefs.edit().putBoolean("reorder_gesture_running", false).apply()
+                        handleReorderDialog(freshRoot, prefs)
+                    } else {
                         prefs.edit().putBoolean("reorder_gesture_running", false)
-                            .putString("stage", "reorder_drag_cancelled").apply()
+                            .putString("stage", "reorder_window_lost_after_gesture").apply()
                     }
-                }, null)
-                if (!dragDispatched) prefs.edit().putBoolean("reorder_gesture_running", false)
-                    .putString("stage", "reorder_drag_dispatch_failed").apply()
+                }, 650)
             }
+
             override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
                 prefs.edit().putBoolean("reorder_gesture_running", false)
-                    .putString("stage", "reorder_hold_cancelled").apply()
+                    .putString("stage", "reorder_single_gesture_cancelled").apply()
             }
         }, null)
-        if (!holdDispatched) prefs.edit().putBoolean("reorder_gesture_running", false)
-            .putString("stage", "reorder_hold_dispatch_failed").apply()
+
+        if (!dispatched) {
+            prefs.edit().putBoolean("reorder_gesture_running", false)
+                .putString("stage", "reorder_single_gesture_dispatch_failed").apply()
+        }
         return true
     }
 
