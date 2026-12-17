@@ -55,6 +55,8 @@ fun InspectionScreen(context: Context) {
     var material by remember { mutableStateOf("") }
     var color by remember { mutableStateOf("") }
     var condition by remember { mutableStateOf("") }
+    var detectedItems by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var itemsJson by remember { mutableStateOf("[]") }
     var status by remember { mutableStateOf("Selecione uma foto para começar.") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -66,6 +68,8 @@ fun InspectionScreen(context: Context) {
         material = ""
         color = ""
         condition = ""
+        detectedItems = emptyList()
+        itemsJson = "[]"
         if (uri != null) {
             try {
                 preview = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
@@ -91,31 +95,36 @@ fun InspectionScreen(context: Context) {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim()) }
-                val detectedItem = result.readText("item", "objeto", "descricao", "descrição")
-                item = if (detectedItem.contains("interruptor", ignoreCase = true)) {
-                    "tomadas e interruptores"
-                } else {
-                    detectedItem
-                }
-                material = result.readText("material").ifBlank { "não identificado" }
-                color = result.readText("cor", "color").ifBlank { "não identificada" }
-                val electronic = result.optBoolean("eletronico", result.optBoolean("eletrico", false))
-                condition = if (electronic) {
-                    "em bom estado funcionando"
-                } else {
-                    when (result.readText("estado", "condicao", "condição").trim().lowercase()) {
+                val sourceItems = result.optJSONArray("itens") ?: JSONArray().put(result)
+                val normalizedItems = mutableListOf<JSONObject>()
+                for (i in 0 until sourceItems.length()) {
+                    val detected = sourceItems.optJSONObject(i) ?: continue
+                    val detectedName = detected.readText("item", "objeto", "descricao", "descrição")
+                    if (detectedName.isBlank()) continue
+                    val normalizedName = if (detectedName.contains("interruptor", ignoreCase = true)) "tomadas e interruptores" else detectedName
+                    val detectedMaterial = detected.readText("material").ifBlank { "não identificado" }
+                    val detectedColor = detected.readText("cor", "color").ifBlank { "não identificada" }
+                    val electronic = detected.optBoolean("eletronico", detected.optBoolean("eletrico", false))
+                    val detectedCondition = if (electronic) "em bom estado funcionando" else when (detected.readText("estado", "condicao", "condição").trim().lowercase()) {
                         "bom", "em bom estado" -> "em bom estado"
                         "regular", "em estado regular" -> "em estado regular"
                         "ruim", "mau", "em mau estado" -> "em mau estado"
                         else -> ""
                     }
+                    normalizedItems.add(JSONObject().put("item", normalizedName).put("material", detectedMaterial)
+                        .put("cor", detectedColor).put("estado", detectedCondition).put("eletronico", electronic))
                 }
-                status = if (item.isBlank()) {
-                    "A IA respondeu, mas não identificou o item. Tente outra foto mais próxima, nítida e com o objeto inteiro visível."
-                } else if (condition.isBlank()) {
-                    "Item identificado, mas o estado não veio na resposta. Confira a foto e tente novamente."
-                } else {
-                    "Análise concluída. Confira os campos e use o preenchimento EB7."
+                detectedItems = normalizedItems
+                itemsJson = JSONArray(normalizedItems).toString()
+                val first = normalizedItems.firstOrNull()
+                item = first?.optString("item").orEmpty()
+                material = first?.optString("material").orEmpty()
+                color = first?.optString("cor").orEmpty()
+                condition = first?.optString("estado").orEmpty()
+                status = when {
+                    normalizedItems.isEmpty() -> "A IA não identificou itens separados. Tente uma foto mais nítida."
+                    normalizedItems.any { it.optString("estado").isBlank() } -> "Foram identificados ${normalizedItems.size} itens, mas algum estado precisa ser conferido."
+                    else -> "Análise concluída: ${normalizedItems.size} item(ns). Confira a lista; o EB7 cadastrará um por vez."
                 }
             } catch (e: Exception) {
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
@@ -174,6 +183,13 @@ fun InspectionScreen(context: Context) {
 
         Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
 
+        if (detectedItems.isNotEmpty()) {
+            Text("Itens encontrados na foto (${detectedItems.size})", style = MaterialTheme.typography.titleMedium)
+            detectedItems.forEachIndexed { index, entry ->
+                Text("${index + 1}. ${entry.optString("item")} • ${entry.optString("material")} • ${entry.optString("cor")} • ${entry.optString("estado")}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
         Text("Dados da vistoria", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
             value = "",
@@ -199,6 +215,8 @@ fun InspectionScreen(context: Context) {
                 val prefs = context.getSharedPreferences("eb7_autofill", Context.MODE_PRIVATE)
                 prefs.edit()
                     .putString("item", item)
+                    .putString("items_json", itemsJson)
+                    .putInt("item_index", 0)
                     .putString("material", material.lowercase().trim())
                     .putString("cor", color.lowercase().trim())
                     .putString("estado", condition.trim())
@@ -217,7 +235,7 @@ fun InspectionScreen(context: Context) {
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = item.isNotBlank() && material.isNotBlank() && color.isNotBlank() && condition.isNotBlank()
+            enabled = detectedItems.isNotEmpty() && detectedItems.all { it.optString("material").isNotBlank() && it.optString("cor").isNotBlank() && it.optString("estado").isNotBlank() }
         ) { Text("Abrir Devolus e preencher automaticamente") }
 
         Button(
@@ -277,15 +295,17 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
     val imageData = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
     val prompt = """
-        Analise a foto para uma vistoria de imóvel e responda SOMENTE com JSON válido, sem markdown.
-        Use exatamente estas chaves: item, material, cor, estado, eletronico.
-        item: somente o nome objetivo do objeto, peça ou superfície visível. Se identificar um interruptor, use exatamente "tomadas e interruptores" como nome do item, nunca apenas "interruptor". Não escreva frases, localização ou narrativa.
-        material: uma única palavra simples em minúsculas quando for visualmente identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica). Se não for possível identificar com segurança, escreva "não identificado".
-        cor: uma palavra simples. Se não for possível determinar, escreva "não identificada".
-        estado: para equipamentos eletrônicos ou elétricos, este campo será fixado pelo aplicativo como "em bom estado funcionando", independentemente da análise visual. Para os demais itens, responda somente "bom", "regular" ou "ruim", conforme defeitos visíveis.
-        eletronico: true para equipamentos eletrônicos ou elétricos, incluindo ventilador, luminária, televisão, lâmpada, aparelho, eletrodoméstico e equipamentos semelhantes; caso contrário false.
-        Para equipamentos eletrônicos/elétricos, nunca escreva "sem vazamento", não descreva funcionamento ou defeitos. Não informe quantidade. Não presuma o que está fora da imagem.
-        Não crie observações nem texto adicional. Exemplo: {"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true}
+        Analise a foto de vistoria de imóvel e responda SOMENTE com JSON válido, sem markdown.
+        Retorne exatamente a chave "itens", contendo uma lista de objetos. Cada objeto deve ter exatamente: item, material, cor, estado, eletronico.
+        IDENTIFIQUE TODOS os objetos, peças, equipamentos e superfícies distintos claramente visíveis e cadastráveis separadamente. Não pare no primeiro item; analise a foto inteira.
+        Não divida um objeto em partes e não repita o mesmo item. Não cadastre o ambiente inteiro, sombras, reflexos ou objetos sem identificação segura. Objetos iguais devem ser registros separados somente se forem unidades claramente distintas.
+        item: nome objetivo. Se identificar interruptor, use exatamente "tomadas e interruptores", nunca apenas "interruptor".
+        material: uma palavra simples minúscula quando identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica); senão "não identificado".
+        cor: uma palavra simples; senão "não identificada".
+        estado: para equipamentos elétricos/eletrônicos, responda "bom"; para os demais use somente "bom", "regular" ou "ruim" conforme defeitos visíveis.
+        eletronico: true para equipamentos elétricos/eletrônicos, como ventilador, luminária, televisão, lâmpada, aparelho e eletrodoméstico; caso contrário false.
+        Não informe quantidade, pintura ou complemento. Não invente detalhes nem presuma o que está fora da foto.
+        Exemplo: {"itens":[{"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true},{"item":"Mesa","material":"madeira","cor":"marrom","estado":"bom","eletronico":false}]}
     """.trimIndent()
 
     val body = JSONObject().apply {
