@@ -172,26 +172,24 @@ class DevolusAutofillService : AccessibilityService() {
         val target = rows[mismatch]
         if (source.bounds.isEmpty || target.bounds.isEmpty) return true
 
-        // Simula o toque longo com pequeno deslocamento e depois arrasta
-        // lentamente até a região superior do item de destino.
+        // Mantém o dedo exatamente parado para acionar o arraste do RecyclerView.
+        // Só começa a mover depois do toque longo; evita microdeslocamentos que
+        // podem ser interpretados pelo sistema Samsung como gesto de navegação.
         val startX = source.bounds.centerX().toFloat()
         val startY = source.bounds.centerY().toFloat()
-        val pressedX = startX + 2f
         val destinationX = target.bounds.centerX().toFloat()
-        val destinationY = (target.bounds.top + target.bounds.height() / 3).toFloat()
+        val destinationY = target.bounds.centerY().toFloat()
         val holdPath = android.graphics.Path().apply {
             moveTo(startX, startY)
-            lineTo(pressedX, startY)
         }
         val dragPath = android.graphics.Path().apply {
-            moveTo(pressedX, startY)
-            lineTo(pressedX, startY - 2f)
+            moveTo(startX, startY)
             lineTo(destinationX, destinationY)
         }
         val hold = android.accessibilityservice.GestureDescription.StrokeDescription(
-            holdPath, 0, 800, true
+            holdPath, 0, 700, true
         )
-        val drag = hold.continueStroke(dragPath, 800, 900, false)
+        val drag = hold.continueStroke(dragPath, 700, 1100, false)
         val gesture = android.accessibilityservice.GestureDescription.Builder()
             .addStroke(hold)
             .addStroke(drag)
@@ -203,7 +201,13 @@ class DevolusAutofillService : AccessibilityService() {
                 // Aguarda o RecyclerView atualizar e calcula a próxima movimentação.
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     val freshRoot = rootInActiveWindow
-                    if (freshRoot != null) handleReorderDialog(freshRoot, prefs)
+                    if (freshRoot?.packageName?.toString() == "com.devolus.vistoria2") {
+                        handleReorderDialog(freshRoot, prefs)
+                    } else {
+                        // Não repetir o gesto se o Devolus perdeu o primeiro plano.
+                        prefs.edit().putBoolean("reorder_gesture_running", false)
+                            .putString("stage", "reorder_window_lost").apply()
+                    }
                 }, 450)
             }
             override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
