@@ -94,7 +94,8 @@ fun InspectionScreen(context: Context) {
         status = "A IA está analisando a foto..."
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim()) }
+                val existingDescriptions = try { JSONArray(context.getSharedPreferences("eb7_autofill", Context.MODE_PRIVATE).getString("existing_descriptions", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
+                val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim(), existingDescriptions) }
                 val sourceItems = result.optJSONArray("itens") ?: JSONArray().put(result)
                 val normalizedItems = mutableListOf<JSONObject>()
                 for (i in 0 until sourceItems.length()) {
@@ -143,7 +144,8 @@ fun InspectionScreen(context: Context) {
                         else -> 5
                     }
                 }
-                val orderedItems = normalizedItems.withIndex()
+                val newOnlyItems = normalizedItems.filterNot { candidate -> isAlreadyRegistered(candidate, existingDescriptions) }
+                val orderedItems = newOnlyItems.withIndex()
                     .sortedWith(compareBy<IndexedValue<JSONObject>> { inspectionOrder(it.value) }.thenBy { it.index })
                     .map { it.value }
                 detectedItems = orderedItems
@@ -155,8 +157,9 @@ fun InspectionScreen(context: Context) {
                 condition = first?.optString("estado").orEmpty()
                 status = when {
                     normalizedItems.isEmpty() -> "A IA não identificou itens separados. Tente uma foto mais nítida."
-                    normalizedItems.any { it.optString("estado").isBlank() } -> "Foram identificados ${normalizedItems.size} itens, mas algum estado precisa ser conferido."
-                    else -> "Análise concluída: ${normalizedItems.size} item(ns). Confira a lista; o EB7 cadastrará um por vez."
+                    orderedItems.isEmpty() -> "Nenhum item novo: todos os itens reconhecidos já constam na lista deste ambiente. Nada será repetido."
+                    orderedItems.any { it.optString("estado").isBlank() } -> "Foram identificados ${orderedItems.size} itens novos, mas algum estado precisa ser conferido."
+                    else -> "Análise concluída: ${orderedItems.size} item(ns) novo(s) de ${normalizedItems.size} reconhecido(s). Os já cadastrados foram ignorados."
                 }
             } catch (e: Exception) {
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
@@ -316,7 +319,45 @@ fun InspectionScreen(context: Context) {
     }
 }
 
-private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
+private fun isAlreadyRegistered(candidate: JSONObject, existing: JSONArray): Boolean {
+    if (existing.length() == 0) return false
+    fun norm(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "").lowercase(java.util.Locale.ROOT)
+        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+    val name = norm(candidate.optString("item"))
+    val material = norm(candidate.optString("material"))
+    val category = when {
+        name.contains("rodape") -> "rodape"
+        name.contains("piso") -> "piso"
+        name.contains("parede") -> "parede"
+        name.contains("teto") || name.contains("forro") -> "teto"
+        name.contains("porta") || name.contains("batente") -> "porta"
+        else -> ""
+    }
+    for (i in 0 until existing.length()) {
+        val description = norm(existing.optString(i))
+        if (description.isBlank()) continue
+        val sameCategory = when (category) {
+            "rodape" -> description.contains("rodape")
+            "piso" -> description.contains("piso")
+            "parede" -> description.contains("parede")
+            "teto" -> description.contains("teto") || description.contains("forro")
+            "porta" -> description.contains("porta") || description.contains("batente")
+            else -> {
+                val aliases = when (name) {
+                    "tomadas e interruptores" -> listOf("tomadas e interruptores", "tomada", "interruptor")
+                    else -> listOf(name)
+                }
+                aliases.any { it.isNotBlank() && description.contains(it) }
+            }
+        }
+        val sameMaterial = material.isBlank() || material == "nao identificado" || description.contains(material)
+        if (sameCategory && sameMaterial) return true
+    }
+    return false
+}
+
+private fun callGemini(context: Context, uri: Uri, apiKey: String, existingDescriptions: JSONArray): JSONObject {
     val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
         ?: throw IllegalStateException("foto inválida")
     val scaled = resizeBitmap(bitmap, 1600)
@@ -326,6 +367,7 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
     }
     val imageData = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
+    val existingContext = if (existingDescriptions.length() == 0) "Nenhum item existente foi lido da lista atual." else (0 until existingDescriptions.length()).mapNotNull { existingDescriptions.optString(it).takeIf { value -> value.isNotBlank() } }.joinToString("\n")
     val prompt = """
         Analise a foto de vistoria de imóvel de forma minuciosa e responda SOMENTE com JSON válido, sem markdown.
         Retorne exatamente a chave "itens", contendo uma lista de objetos. Cada objeto deve ter exatamente: item, material, cor, estado, eletronico.
@@ -339,6 +381,9 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
         item: nome objetivo. Se identificar interruptor, use exatamente "tomadas e interruptores", nunca apenas "interruptor".
         eletronico: true para equipamentos elétricos/eletrônicos, como ventilador, luminária, televisão, lâmpada, aparelho e eletrodoméstico; caso contrário false.
         ORDEM OBRIGATÓRIA E FIXA DA VISTORIA: organize os resultados nesta sequência, sem pular a posição dos itens ausentes: 1º Porta (e batente associado, se identificado); 2º Piso; 3º Rodapé; 4º Parede; 5º Teto/Forro. Depois desses grupos, inclua os demais objetos identificados. Se houver mais de uma porta, piso, rodapé ou parede, mantenha esses itens juntos na posição da respectiva categoria e preserve a ordem visual entre eles. Nunca coloque piso antes da porta, rodapé antes do piso, parede antes do rodapé ou teto antes da parede. O aplicativo também reordena a lista antes de iniciar o preenchimento automático no Devolus.
+        ITENS JÁ CADASTRADOS NESTE AMBIENTE (LISTA REAL LIDA DO DEVOLUS):
+        $existingContext
+        REGRA PRINCIPAL ANTI-DUPLICAÇÃO: compare cada item visto na foto com a lista acima. Se já existir na lista um item equivalente da mesma categoria e material, NÃO o retorne no JSON. Exemplo: se já existe "Piso de madeira..." e a nova foto mostra o mesmo piso de madeira de outro ângulo, não retorne Piso. Se já existe "Rodapé de madeira..." e a foto mostra o mesmo rodapé, não retorne Rodapé. Faça o mesmo para paredes, teto/forro, portas, tomadas, móveis e objetos. Considere variações de texto como equivalentes (ex.: "Tomadas e interruptores" e "tomadas/interruptores"). Não use mudança de ângulo, enquadramento ou iluminação como justificativa para cadastrar novamente. Retorne SOMENTE itens realmente novos que ainda não aparecem na lista. Se não houver item novo, retorne {"itens":[]}.
         Não divida um único objeto em partes, não repita itens e não cadastre sombras, reflexos, objetos sem identificação segura ou o ambiente inteiro como um item. Paredes diferentes podem ser entradas separadas somente quando forem planos distintos claramente visíveis.
         Não informe quantidade, não preencha o campo Pintura separado nem Complemento. A classificação "pintura nova/usada" deve ir no campo Estado. Não presuma o que está fora da foto.
         Exemplo: {"itens":[{"item":"Parede","material":"alvenaria","cor":"branca","estado":"pintura usada","eletronico":false},{"item":"Teto","material":"gesso","cor":"branca","estado":"pintura nova","eletronico":false},{"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true}]}
