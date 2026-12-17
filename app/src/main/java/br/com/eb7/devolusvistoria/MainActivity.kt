@@ -1,7 +1,14 @@
 package br.com.eb7.devolusvistoria
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context.CLIPBOARD_SERVICE
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -9,16 +16,23 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asImageBitmap
-import android.graphics.ImageDecoder
-import android.content.Context
-import android.os.Build
-import android.provider.MediaStore
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,35 +44,200 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun InspectionScreen(context: Context) {
     var photo by remember { mutableStateOf<Uri?>(null) }
-    var quantity by remember { mutableStateOf("1") }
+    var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var apiKey by remember { mutableStateOf("") }
     var item by remember { mutableStateOf("") }
     var material by remember { mutableStateOf("") }
     var color by remember { mutableStateOf("") }
-    var state by remember { mutableStateOf("Bom") }
+    var condition by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { photo = it }
+    var status by remember { mutableStateOf("Selecione uma foto para começar.") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Devolus Vistoria", style = MaterialTheme.typography.headlineMedium)
-        Text("Selecione uma foto e preencha os dados para copiar para a vistoria.")
-        Button(onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("Escolher foto da galeria") }
-        photo?.let { uri ->
-            val bitmap = remember(uri) {
-                try {
-                    if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
-                    else @Suppress("DEPRECATION") MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                } catch (_: Exception) { null }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        photo = uri
+        preview = null
+        item = ""
+        material = ""
+        color = ""
+        condition = ""
+        note = ""
+        if (uri != null) {
+            try {
+                preview = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                status = "Foto selecionada. Toque em Analisar com IA."
+            } catch (_: Exception) {
+                status = "Não foi possível abrir essa foto."
             }
-            bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 260.dp)) }
         }
-        OutlinedTextField(quantity, { quantity = it }, label = { Text("Quantidade") }, modifier = Modifier.fillMaxWidth())
+    }
+
+    fun analyzePhoto() {
+        val uri = photo
+        if (uri == null) {
+            status = "Primeiro escolha uma foto."
+            return
+        }
+        if (apiKey.isBlank()) {
+            status = "Informe sua chave da Gemini API para ativar a IA."
+            return
+        }
+        busy = true
+        status = "A IA está analisando a foto..."
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim()) }
+                item = result.optString("item", "")
+                material = result.optString("material", "")
+                color = result.optString("cor", "")
+                condition = result.optString("estado", "")
+                note = result.optString("observacoes", "")
+                status = "Análise concluída. Confira os campos antes de copiar."
+            } catch (e: Exception) {
+                status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val output = "Quantidade: \nItem: $item\nMaterial: $material\nCor: $color\nEstado: $condition\nObservações: $note"
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Devolus Vistoria", style = MaterialTheme.typography.headlineSmall)
+                Text("Assistente de vistoria com IA", style = MaterialTheme.typography.bodyMedium)
+            }
+            Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(12.dp)) {
+                Text("EB7", modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleLarge)
+            }
+        }
+
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it },
+            label = { Text("Chave da Gemini API") },
+            placeholder = { Text("Cole sua chave aqui") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            "A chave é usada neste aparelho durante a análise e não é enviada ao GitHub. Não compartilhe sua chave.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Button(onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+            Text("Escolher foto da galeria")
+        }
+
+        preview?.let { bitmap ->
+            Image(bitmap.asImageBitmap(), contentDescription = "Foto selecionada", modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp))
+        }
+
+        Button(onClick = { analyzePhoto() }, modifier = Modifier.fillMaxWidth(), enabled = !busy && photo != null) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Text("Analisar foto com IA")
+        }
+
+        Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+
+        Text("Dados da vistoria", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = "",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Quantidade (deixe em branco)") },
+            modifier = Modifier.fillMaxWidth()
+        )
         OutlinedTextField(item, { item = it }, label = { Text("Item / descrição") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(material, { material = it }, label = { Text("Material") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(color, { color = it }, label = { Text("Cor") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(state, { state = it }, label = { Text("Estado") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(condition, { condition = it }, label = { Text("Estado") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(note, { note = it }, label = { Text("Observações") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-        val output = "Quantidade: $quantity\nItem: $item\nMaterial: $material\nCor: $color\nEstado: $state\nObservações: $note"
-        Button(onClick = { val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Descrição da vistoria", output)) }, modifier = Modifier.fillMaxWidth()) { Text("Copiar descrição") }
-        Text("Versão inicial: organiza os dados e copia o texto. A identificação automática por IA e o preenchimento direto no Devolus ainda não estão integrados.")
+
+        Button(
+            onClick = {
+                val clipboard = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Descrição da vistoria", output))
+                status = "Descrição copiada. Cole no Devolus."
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Copiar descrição para o Devolus") }
+
+        Text(
+            "A IA sugere descrições com base apenas no que aparece na foto. Revise o resultado antes de usar na vistoria. A quantidade permanece vazia.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
+}
+
+private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
+    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        ?: throw IllegalStateException("foto inválida")
+    val scaled = resizeBitmap(bitmap, 1600)
+    val bytes = ByteArrayOutputStream().use { stream ->
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, stream)
+        stream.toByteArray()
+    }
+    val imageData = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+    val prompt = """
+        Analise a foto para uma vistoria de imóvel e responda SOMENTE com JSON válido, sem markdown.
+        Use exatamente estas chaves: item, material, cor, estado, observacoes.
+        item: nome objetivo do objeto, peça ou superfície visível e uma descrição curta, sem inventar.
+        material: uma única palavra simples em minúsculas quando for visualmente identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica). Se não for possível identificar com segurança, escreva "não identificado".
+        cor: uma palavra simples. Se não for possível determinar, escreva "não identificada".
+        estado: use "bom", "regular" ou "ruim" somente conforme defeitos visíveis; não invente danos.
+        observacoes: descreva apenas características e defeitos realmente visíveis, em linguagem formal e concisa. Se não houver observação relevante, deixe vazio.
+        Não informe quantidade. Não presuma o que está fora da imagem.
+        Exemplo de formato: {"item":"Porta de madeira","material":"madeira","cor":"branca","estado":"bom","observacoes":"Sem avarias aparentes na área visível."}
+    """.trimIndent()
+
+    val body = JSONObject().apply {
+        put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", imageData)))
+        )))
+        put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.2))
+    }
+
+    val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 30000
+        readTimeout = 60000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("x-goog-api-key", apiKey)
+    }
+    try {
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val responseText = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) {
+            val message = try { JSONObject(responseText).getJSONObject("error").optString("message") } catch (_: Exception) { "erro HTTP $code" }
+            throw IllegalStateException(message)
+        }
+        val response = JSONObject(responseText)
+        val text = response.getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+        return JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun resizeBitmap(source: Bitmap, maxSide: Int): Bitmap {
+    val largest = maxOf(source.width, source.height)
+    if (largest <= maxSide) return source
+    val scale = maxSide.toFloat() / largest.toFloat()
+    return Bitmap.createScaledBitmap(source, (source.width * scale).toInt(), (source.height * scale).toInt(), true)
 }
