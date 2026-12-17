@@ -285,7 +285,7 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
         put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.2))
     }
 
-    val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent").openConnection() as HttpURLConnection).apply {
+    val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 30000
         readTimeout = 60000
@@ -303,24 +303,9 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
             throw IllegalStateException(message)
         }
         val response = JSONObject(responseText)
-        val candidates = response.optJSONArray("candidates")
-            ?: throw IllegalStateException("A IA não retornou uma resposta. Verifique se a chave Gemini tem acesso ao modelo.")
-        if (candidates.length() == 0) throw IllegalStateException("A IA não conseguiu analisar a imagem. Tente outra foto.")
-        val parts = candidates.getJSONObject(0).optJSONObject("content")?.optJSONArray("parts")
-            ?: throw IllegalStateException("A resposta da IA veio sem conteúdo de texto.")
-        val textBuilder = StringBuilder()
-        for (i in 0 until parts.length()) {
-            val part = parts.optJSONObject(i) ?: continue
-            val partText = part.optString("text", "")
-            if (partText.isNotBlank()) textBuilder.append(partText).append("\\n")
-        }
-        val rawText = textBuilder.toString().trim()
-        if (rawText.isBlank()) throw IllegalStateException("A IA recebeu a foto, mas não devolveu a descrição. Tente novamente.")
-        val cleanText = rawText.replace("```json", "").replace("```", "").trim()
-        val start = cleanText.indexOf('{')
-        val end = cleanText.lastIndexOf('}')
-        if (start < 0 || end <= start) throw IllegalStateException("A IA não retornou os campos da vistoria. Resposta: " + cleanText.take(180))
-        return JSONObject(cleanText.substring(start, end + 1))
+        val text = response.getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+        return JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
     } finally {
         connection.disconnect()
     }
