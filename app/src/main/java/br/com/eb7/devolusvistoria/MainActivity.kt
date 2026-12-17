@@ -250,13 +250,6 @@ fun InspectionScreen(context: Context) {
 
         Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
 
-        OutlinedButton(onClick = {
-            val report = "EB7 - DIAGNÓSTICO DA IA\\nCapturado: " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()) + "\\nStatus: $status\\n\\n$diagnostic"
-            val clipboard = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico EB7", report))
-            status = "Diagnóstico EB7 copiado. Cole aqui no ChatGPT."
-        }, modifier = Modifier.fillMaxWidth()) { Text("Copiar diagnóstico do EB7") }
-
         if (detectedItems.isNotEmpty()) {
             Text("Itens encontrados na foto (${detectedItems.size})", style = MaterialTheme.typography.titleMedium)
             detectedItems.forEachIndexed { index, entry ->
@@ -338,6 +331,13 @@ fun InspectionScreen(context: Context) {
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Copiar diagnóstico do Devolus") }
+
+        OutlinedButton(onClick = {
+            val report = "EB7 - DIAGNÓSTICO DA IA\\nCapturado: " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()) + "\\nStatus: $status\\n\\n$diagnostic"
+            val clipboard = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico EB7", report))
+            status = "Diagnóstico EB7 copiado. Cole aqui no ChatGPT."
+        }, modifier = Modifier.fillMaxWidth()) { Text("Copiar diagnóstico do EB7") }
 
         OutlinedButton(
             onClick = {
