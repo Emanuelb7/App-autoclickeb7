@@ -24,7 +24,7 @@ class DevolusAutofillService : AccessibilityService() {
             val value = prefs.getString(key, "").orEmpty()
             if (value.isBlank()) continue
             val labelIndex = nodes.indexOfFirst { node ->
-                val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "")
+                val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: node.hintText?.toString() ?: "")
                     .trim().lowercase()
                 labels.any { label == it || label.startsWith("$it:") || label.startsWith("$it ") }
             }
@@ -47,18 +47,17 @@ class DevolusAutofillService : AccessibilityService() {
 
     private fun findEditableNear(nodes: List<AccessibilityNodeInfo>, labelIndex: Int): AccessibilityNodeInfo? {
         val label = nodes[labelIndex]
-        var parent = label.parent
-        var depth = 0
-        while (parent != null && depth < 4) {
-            val found = findEditable(parent)
-            if (found != null) return found
-            parent = parent.parent
-            depth++
+        if (label.isEditable) return label
+        val parent = label.parent
+        if (parent != null && parent.childCount in 1..5) {
+            val local = findEditable(parent)
+            if (local != null) return local
         }
-        for (i in labelIndex + 1 until minOf(nodes.size, labelIndex + 7)) {
+        for (i in labelIndex + 1 until minOf(nodes.size, labelIndex + 6)) {
             if (nodes[i].isEditable) return nodes[i]
-            val text = (nodes[i].text?.toString() ?: "").trim()
-            if (text.isNotEmpty() && !nodes[i].isEditable) break
+            val nextLabel = (nodes[i].text?.toString() ?: nodes[i].contentDescription?.toString() ?: "")
+                .trim().lowercase()
+            if (nextLabel in listOf("item", "material", "pintura", "cor", "estado", "complemento", "quantidade")) break
         }
         return null
     }
