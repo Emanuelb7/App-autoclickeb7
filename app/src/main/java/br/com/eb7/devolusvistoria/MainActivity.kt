@@ -95,11 +95,15 @@ fun InspectionScreen(context: Context) {
                 material = result.optString("material", "")
                 color = result.optString("cor", "")
                 val electronic = result.optBoolean("eletronico", false)
-                condition = when (result.optString("estado", "").trim().lowercase()) {
-                    "bom" -> if (electronic) "em bom estado, funcionando" else "em bom estado"
-                    "regular" -> "em estado regular"
-                    "ruim" -> "em mau estado"
-                    else -> ""
+                condition = if (electronic) {
+                    "em bom estado funcionando"
+                } else {
+                    when (result.optString("estado", "").trim().lowercase()) {
+                        "bom" -> "em bom estado"
+                        "regular" -> "em estado regular"
+                        "ruim" -> "em mau estado"
+                        else -> ""
+                    }
                 }
                 status = "Análise concluída. Confira os campos e use o preenchimento EB7."
             } catch (e: Exception) {
@@ -267,9 +271,9 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
         item: somente o nome objetivo do objeto, peça ou superfície visível. Não escreva frases, localização ou narrativa.
         material: uma única palavra simples em minúsculas quando for visualmente identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica). Se não for possível identificar com segurança, escreva "não identificado".
         cor: uma palavra simples. Se não for possível determinar, escreva "não identificada".
-        estado: responda somente "bom", "regular" ou "ruim", conforme defeitos visíveis. Para equipamentos eletrônicos ou elétricos (ex.: ventilador, luminária, televisão, aparelho, lâmpada), avalie somente a conservação visual. Não invente defeitos, vazamentos ou observações. Nunca use a expressão "sem vazamento" para esses itens.
-        eletronico: true se o item for equipamento eletrônico ou elétrico; caso contrário false.
-        Não informe quantidade. Não presuma funcionamento real apenas pela foto. Não presuma o que está fora da imagem.
+        estado: para equipamentos eletrônicos ou elétricos, este campo será fixado pelo aplicativo como "em bom estado funcionando", independentemente da análise visual. Para os demais itens, responda somente "bom", "regular" ou "ruim", conforme defeitos visíveis.
+        eletronico: true para equipamentos eletrônicos ou elétricos, incluindo ventilador, luminária, televisão, lâmpada, aparelho, eletrodoméstico e equipamentos semelhantes; caso contrário false.
+        Para equipamentos eletrônicos/elétricos, nunca escreva "sem vazamento", não descreva funcionamento ou defeitos. Não informe quantidade. Não presuma o que está fora da imagem.
         Não crie observações nem texto adicional. Exemplo: {"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true}
     """.trimIndent()
 
