@@ -91,21 +91,27 @@ fun InspectionScreen(context: Context) {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim()) }
-                item = result.optString("item", "")
-                material = result.optString("material", "")
-                color = result.optString("cor", "")
-                val electronic = result.optBoolean("eletronico", false)
+                item = result.readText("item", "objeto", "descricao", "descrição")
+                material = result.readText("material").ifBlank { "não identificado" }
+                color = result.readText("cor", "color").ifBlank { "não identificada" }
+                val electronic = result.optBoolean("eletronico", result.optBoolean("eletrico", false))
                 condition = if (electronic) {
                     "em bom estado funcionando"
                 } else {
-                    when (result.optString("estado", "").trim().lowercase()) {
-                        "bom" -> "em bom estado"
-                        "regular" -> "em estado regular"
-                        "ruim" -> "em mau estado"
+                    when (result.readText("estado", "condicao", "condição").trim().lowercase()) {
+                        "bom", "em bom estado" -> "em bom estado"
+                        "regular", "em estado regular" -> "em estado regular"
+                        "ruim", "mau", "em mau estado" -> "em mau estado"
                         else -> ""
                     }
                 }
-                status = "Análise concluída. Confira os campos e use o preenchimento EB7."
+                status = if (item.isBlank()) {
+                    "A IA respondeu, mas não identificou o item. Tente outra foto mais próxima, nítida e com o objeto inteiro visível."
+                } else if (condition.isBlank()) {
+                    "Item identificado, mas o estado não veio na resposta. Confira a foto e tente novamente."
+                } else {
+                    "Análise concluída. Confira os campos e use o preenchimento EB7."
+                }
             } catch (e: Exception) {
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
             } finally {
@@ -303,9 +309,21 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
             throw IllegalStateException(message)
         }
         val response = JSONObject(responseText)
-        val text = response.getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
-        return JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+        val candidates = response.optJSONArray("candidates") ?: throw IllegalStateException("A IA não retornou candidatos.")
+        val texts = mutableListOf<String>()
+        for (i in 0 until candidates.length()) {
+            val parts = candidates.optJSONObject(i)?.optJSONObject("content")?.optJSONArray("parts") ?: continue
+            for (j in 0 until parts.length()) {
+                val partText = parts.optJSONObject(j)?.optString("text").orEmpty()
+                if (partText.isNotBlank()) texts.add(partText)
+            }
+        }
+        val raw = texts.firstOrNull { it.contains("{") && it.contains("}") }
+            ?: throw IllegalStateException("A IA não retornou uma descrição em formato válido.")
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) throw IllegalStateException("Resposta da IA sem dados reconhecíveis.")
+        return JSONObject(raw.substring(start, end + 1))
     } finally {
         connection.disconnect()
     }
@@ -316,4 +334,19 @@ private fun resizeBitmap(source: Bitmap, maxSide: Int): Bitmap {
     if (largest <= maxSide) return source
     val scale = maxSide.toFloat() / largest.toFloat()
     return Bitmap.createScaledBitmap(source, (source.width * scale).toInt(), (source.height * scale).toInt(), true)
+}
+
+
+private fun JSONObject.readText(vararg names: String): String {
+    for (name in names) {
+        val keys = keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key.equals(name, ignoreCase = true)) {
+                val value = opt(key)
+                if (value != null && value != JSONObject.NULL) return value.toString().trim()
+            }
+        }
+    }
+    return ""
 }
