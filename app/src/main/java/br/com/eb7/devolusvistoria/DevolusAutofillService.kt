@@ -28,6 +28,10 @@ class DevolusAutofillService : AccessibilityService() {
             val option = findStateOption(root, state)
             if (option != null && option.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 prefs.edit().putBoolean("state_selected", true).putString("stage", "state_selected").apply()
+            } else {
+                // A opção pode estar abaixo da área visível do Spinner. Avança a lista
+                // e tenta novamente no próximo evento de acessibilidade.
+                scrollStateList(root)
             }
             return
         }
@@ -63,8 +67,7 @@ class DevolusAutofillService : AccessibilityService() {
         val stateDone = prefs.getBoolean("state_selected", false)
         if (!stateDone) {
             val option = findStateOption(root, state)
-            if (option != null) {
-                option.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (option != null && option.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 prefs.edit().putBoolean("state_selected", true).putString("stage", "state_selected").apply()
                 return
             }
@@ -104,6 +107,20 @@ class DevolusAutofillService : AccessibilityService() {
             }
             node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         } catch (_: Exception) { false }
+    }
+
+    private fun scrollStateList(root: AccessibilityNodeInfo): Boolean {
+        fun findScrollable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (node.isScrollable) return node
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                val found = findScrollable(child)
+                if (found != null) return found
+            }
+            return null
+        }
+        val list = findScrollable(root) ?: root
+        return list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
     }
 
     private fun findStateOption(root: AccessibilityNodeInfo, state: String): AccessibilityNodeInfo? {
