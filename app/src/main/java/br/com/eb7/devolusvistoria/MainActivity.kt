@@ -91,7 +91,12 @@ fun InspectionScreen(context: Context) {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim()) }
-                item = result.readText("item", "objeto", "descricao", "descrição")
+                val detectedItem = result.readText("item", "objeto", "descricao", "descrição")
+                item = if (detectedItem.contains("interruptor", ignoreCase = true)) {
+                    "tomadas e interruptores"
+                } else {
+                    detectedItem
+                }
                 material = result.readText("material").ifBlank { "não identificado" }
                 color = result.readText("cor", "color").ifBlank { "não identificada" }
                 val electronic = result.optBoolean("eletronico", result.optBoolean("eletrico", false))
@@ -274,7 +279,7 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
     val prompt = """
         Analise a foto para uma vistoria de imóvel e responda SOMENTE com JSON válido, sem markdown.
         Use exatamente estas chaves: item, material, cor, estado, eletronico.
-        item: somente o nome objetivo do objeto, peça ou superfície visível. Não escreva frases, localização ou narrativa.
+        item: somente o nome objetivo do objeto, peça ou superfície visível. Se identificar um interruptor, use exatamente "tomadas e interruptores" como nome do item, nunca apenas "interruptor". Não escreva frases, localização ou narrativa.
         material: uma única palavra simples em minúsculas quando for visualmente identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica). Se não for possível identificar com segurança, escreva "não identificado".
         cor: uma palavra simples. Se não for possível determinar, escreva "não identificada".
         estado: para equipamentos eletrônicos ou elétricos, este campo será fixado pelo aplicativo como "em bom estado funcionando", independentemente da análise visual. Para os demais itens, responda somente "bom", "regular" ou "ruim", conforme defeitos visíveis.
