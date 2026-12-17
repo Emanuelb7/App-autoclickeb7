@@ -192,6 +192,7 @@ fun InspectionScreen(context: Context) {
                     uniqueDetectedItems.isEmpty() -> "A IA não identificou itens separados. Tente uma foto mais nítida."
                     orderedItems.isEmpty() -> "Nenhum item novo: os itens reconhecidos já constam na lista deste ambiente ou estavam repetidos na própria análise. Nada será cadastrado."
                     orderedItems.any { it.optString("estado").isBlank() } -> "Foram identificados ${orderedItems.size} itens novos, mas algum estado precisa ser conferido."
+                    else if (!snapshotIsFresh) "Análise concluída: ${orderedItems.size} item(ns) identificado(s). ATENÇÃO: não foi possível comparar com a lista atual do Devolus; confira se algum item já está cadastrado antes de preencher." 
                     else -> "Análise concluída: ${orderedItems.size} item(ns) novo(s) de ${uniqueDetectedItems.size} reconhecido(s) únicos. Os já cadastrados e os repetidos na foto foram ignorados."
                 }
             } catch (e: Exception) {
