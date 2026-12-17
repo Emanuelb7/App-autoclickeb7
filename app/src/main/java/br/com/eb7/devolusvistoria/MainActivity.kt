@@ -101,18 +101,20 @@ fun InspectionScreen(context: Context) {
         val snapshotAge = System.currentTimeMillis() - snapshotAt
         val snapshotIsFresh = snapshotAt > 0L && snapshotAge in 0..900000L &&
             autofillPrefs.getString("dump_package", "") == "com.devolus.vistoria2"
-        if (!snapshotIsFresh) {
-            diagnostic = "ETAPA: analise_bloqueada_por_lista\\nFoto selecionada: sim\\nSnapshot Devolus recente: não\\nData snapshot: $snapshotAt\\nPacote: ${autofillPrefs.getString("dump_package", "vazio")}\\nA IA NÃO foi chamada nesta tentativa."
-            status = "Para evitar duplicações, abra o ambiente correto no Devolus, aguarde a lista de itens aparecer e volte ao EB7. Depois toque em Analisar novamente."
-            return
-        }
-        val existingCount = try { JSONArray(autofillPrefs.getString("existing_descriptions", "[]").orEmpty()).length() } catch (_: Exception) { 0 }
+        // A ausência de snapshot não pode impedir a análise da foto.
+        // Quando a lista atual do Devolus não foi capturada, analisamos normalmente,
+        // mas não usamos uma lista antiga de outro ambiente para filtrar itens.
+        val snapshotWarning = if (snapshotIsFresh) "" else
+            "AVISO: lista atual do Devolus não capturada; verifique possíveis itens repetidos antes de cadastrar."
+        val existingDescriptionsRaw = if (snapshotIsFresh)
+            autofillPrefs.getString("existing_descriptions", "[]").orEmpty() else "[]"
+        val existingCount = try { JSONArray(existingDescriptionsRaw).length() } catch (_: Exception) { 0 }
         busy = true
-        diagnostic = "ETAPA: iniciando_analise\\nFoto: selecionada\\nItens existentes: $existingCount\\nModelo: gemini-3.5-flash-lite"
+        diagnostic = "ETAPA: iniciando_analise\\nFoto: selecionada\\nItens existentes: $existingCount\\nModelo: gemini-3.5-flash-lite" + if (snapshotWarning.isNotBlank()) "\\n$snapshotWarning" else ""
         status = "A IA está analisando a foto e comparando com $existingCount item(ns) já cadastrados..."
         scope.launch {
             try {
-                val existingDescriptions = try { JSONArray(autofillPrefs.getString("existing_descriptions", "[]").orEmpty()) } catch (_: Exception) { JSONArray() }
+                val existingDescriptions = try { JSONArray(existingDescriptionsRaw) } catch (_: Exception) { JSONArray() }
                 val result = withContext(Dispatchers.IO) { callGemini(context, uri, apiKey.trim(), existingDescriptions) { diagnostic = it } }
                 val sourceItems = result.optJSONArray("itens") ?: JSONArray().put(result)
                 val normalizedItems = mutableListOf<JSONObject>()
