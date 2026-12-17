@@ -443,16 +443,23 @@ class DevolusAutofillService : AccessibilityService() {
         }
         collectDescriptions(root)
         val prefs = getSharedPreferences("eb7_autofill", MODE_PRIVATE)
-        val edit = prefs.edit()
-            .putString("accessibility_dump", output.toString())
-            .putLong("dump_timestamp", System.currentTimeMillis())
-            .putString("dump_package", "com.devolus.vistoria2")
-        // Atualiza a lista apenas quando encontrou descrições da lista principal.
-        // Assim, abrir formulário/diálogo não zera os itens que serão comparados.
-        if (descriptions.length() > 0) {
+        val edit = prefs.edit().putString("accessibility_dump", output.toString())
+
+        // Só uma tela que contém simultaneamente a lista do ambiente e o botão
+        // Reordenar confirma que estamos na lista principal (não em formulário,
+        // diálogo ou outra tela do Devolus). Nessa tela, salvar também [] é essencial:
+        // significa que o usuário apagou todos os itens do ambiente.
+        val isMainEnvironmentList =
+            findById(root, "com.devolus.vistoria2:id/list") != null &&
+            findById(root, "com.devolus.vistoria2:id/action_reordenar") != null
+
+        if (isMainEnvironmentList) {
+            val now = System.currentTimeMillis()
             edit.putString("existing_descriptions", descriptions.toString())
-                .putString("existing_descriptions_source", "tv_descricao")
-                .putLong("existing_descriptions_timestamp", System.currentTimeMillis())
+                .putString("existing_descriptions_source", "main_environment_list")
+                .putLong("existing_descriptions_timestamp", now)
+                .putLong("dump_timestamp", now)
+                .putString("dump_package", "com.devolus.vistoria2")
         }
         edit.apply()
     }
