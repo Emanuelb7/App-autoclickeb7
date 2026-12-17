@@ -278,14 +278,14 @@ class DevolusAutofillService : AccessibilityService() {
         // espera do toque longo antes de levar o mesmo dedo até o destino.
         val dragPath = android.graphics.Path().apply {
             moveTo(startX, startY)
-            for (i in 0 until 180) {
+            for (i in 0 until 80) {
                 lineTo(if (i % 2 == 0) startX + 1f else startX, startY)
             }
             lineTo(startX, (startY + destinationY) / 2f)
             lineTo(destinationX, destinationY)
         }
         val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
-            dragPath, 0, 3000, false
+            dragPath, 0, 1800, false
         )
         val gesture = android.accessibilityservice.GestureDescription.Builder()
             .addStroke(stroke)
@@ -314,7 +314,7 @@ class DevolusAutofillService : AccessibilityService() {
                         prefs.edit().putBoolean("reorder_gesture_running", false)
                             .putString("stage", "reorder_window_lost_after_gesture").apply()
                     }
-                }, 650)
+                }, 350)
             }
 
             override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription?) {
