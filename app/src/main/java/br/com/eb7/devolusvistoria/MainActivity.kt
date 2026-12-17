@@ -52,7 +52,6 @@ fun InspectionScreen(context: Context) {
     var material by remember { mutableStateOf("") }
     var color by remember { mutableStateOf("") }
     var condition by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Selecione uma foto para começar.") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -64,7 +63,6 @@ fun InspectionScreen(context: Context) {
         material = ""
         color = ""
         condition = ""
-        note = ""
         if (uri != null) {
             try {
                 preview = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
@@ -94,7 +92,6 @@ fun InspectionScreen(context: Context) {
                 material = result.optString("material", "")
                 color = result.optString("cor", "")
                 condition = result.optString("estado", "")
-                note = result.optString("observacoes", "")
                 status = "Análise concluída. Confira os campos e use o preenchimento EB7."
             } catch (e: Exception) {
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
@@ -104,7 +101,7 @@ fun InspectionScreen(context: Context) {
         }
     }
 
-    val output = "Quantidade: \nItem: $item\nMaterial: $material\nCor: $color\nEstado: $condition\nObservações: $note"
+    val output = "Quantidade: \nItem: $item\nMaterial: $material\nCor: $color\nEstado: $condition"
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
@@ -162,7 +159,6 @@ fun InspectionScreen(context: Context) {
         OutlinedTextField(material, { material = it }, label = { Text("Material") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(color, { color = it }, label = { Text("Cor") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(condition, { condition = it }, label = { Text("Estado") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(note, { note = it }, label = { Text("Observações") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
 
         Button(
             onClick = {
@@ -178,7 +174,7 @@ fun InspectionScreen(context: Context) {
                     .putString("item", item)
                     .putString("material", material.lowercase().trim())
                     .putString("cor", color.lowercase().trim())
-                    .putString("estado", if (condition.equals("bom", true)) "em bom estado" else condition)
+                    .putString("estado", condition.trim())
                     .putBoolean("pending", true)
                     .apply()
                 val launch = context.packageManager.getLaunchIntentForPackage("com.devolus.vistoria2")
@@ -222,14 +218,14 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
 
     val prompt = """
         Analise a foto para uma vistoria de imóvel e responda SOMENTE com JSON válido, sem markdown.
-        Use exatamente estas chaves: item, material, cor, estado, observacoes.
-        item: nome objetivo do objeto, peça ou superfície visível e uma descrição curta, sem inventar.
+        Use exatamente estas chaves: item, material, cor, estado.
+        item: somente o nome objetivo do objeto, peça ou superfície visível. Não escreva frases, localização ou narrativa.
         material: uma única palavra simples em minúsculas quando for visualmente identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica). Se não for possível identificar com segurança, escreva "não identificado".
         cor: uma palavra simples. Se não for possível determinar, escreva "não identificada".
-        estado: use "bom", "regular" ou "ruim" somente conforme defeitos visíveis; não invente danos.
+        estado: responda somente com uma destas opções: "bom", "regular" ou "ruim", conforme defeitos visíveis. Não escreva "em bom estado" nem frases.
         observacoes: descreva apenas características e defeitos realmente visíveis, em linguagem formal e concisa. Se não houver observação relevante, deixe vazio.
         Não informe quantidade. Não presuma o que está fora da imagem.
-        Exemplo de formato: {"item":"Porta de madeira","material":"madeira","cor":"branca","estado":"bom","observacoes":"Sem avarias aparentes na área visível."}
+        Não crie observações nem texto adicional. Exemplo: {"item":"Porta","material":"madeira","cor":"branca","estado":"bom"}
     """.trimIndent()
 
     val body = JSONObject().apply {
