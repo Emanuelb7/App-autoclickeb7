@@ -1,6 +1,8 @@
 package br.com.eb7.devolusvistoria
 
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -93,7 +95,7 @@ fun InspectionScreen(context: Context) {
                 color = result.optString("cor", "")
                 condition = result.optString("estado", "")
                 note = result.optString("observacoes", "")
-                status = "Análise concluída. Confira os campos antes de copiar."
+                status = "Análise concluída. Confira os campos e use o preenchimento EB7."
             } catch (e: Exception) {
                 status = "Não foi possível analisar: ${e.message ?: "verifique a internet e a chave da API"}"
             } finally {
@@ -161,6 +163,35 @@ fun InspectionScreen(context: Context) {
         OutlinedTextField(color, { color = it }, label = { Text("Cor") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(condition, { condition = it }, label = { Text("Estado") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(note, { note = it }, label = { Text("Observações") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+
+        Button(
+            onClick = {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Ativar preenchimento automático EB7") }
+
+        Button(
+            onClick = {
+                val prefs = context.getSharedPreferences("eb7_autofill", Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putString("item", item)
+                    .putString("material", material.lowercase().trim())
+                    .putString("cor", color.lowercase().trim())
+                    .putString("estado", if (condition.equals("bom", true)) "em bom estado" else condition)
+                    .putBoolean("pending", true)
+                    .apply()
+                val launch = context.packageManager.getLaunchIntentForPackage("com.devolus.vistoria2")
+                if (launch != null) {
+                    context.startActivity(launch)
+                    status = "Devolus aberto. Entre na tela do item; o EB7 preencherá os campos reconhecidos."
+                } else {
+                    status = "Não encontrei o aplicativo Devolus instalado neste aparelho."
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = item.isNotBlank() && material.isNotBlank() && color.isNotBlank() && condition.isNotBlank()
+        ) { Text("Abrir Devolus e preencher automaticamente") }
 
         Button(
             onClick = {
