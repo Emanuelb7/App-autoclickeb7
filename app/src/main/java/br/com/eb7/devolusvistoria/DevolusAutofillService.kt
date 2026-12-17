@@ -1,6 +1,7 @@
 package br.com.eb7.devolusvistoria
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -14,10 +15,13 @@ class DevolusAutofillService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() != "com.devolus.vistoria2") return
         val prefs = getSharedPreferences("eb7_autofill", MODE_PRIVATE)
-        if (!prefs.getBoolean("pending", false)) return
         val root = rootInActiveWindow ?: return
 
-        // O cadastro já está aberto? Procura os campos antes de tentar tocar no botão de adicionar.
+        // Guarda a árvore real da tela para diagnosticar os nomes e tipos dos campos.
+        saveAccessibilityDump(root)
+
+        if (!prefs.getBoolean("pending", false)) return
+
         val itemValue = prefs.getString("item", "").orEmpty()
         val materialValue = prefs.getString("material", "").orEmpty()
         val colorValue = prefs.getString("cor", "").orEmpty()
@@ -27,8 +31,6 @@ class DevolusAutofillService : AccessibilityService() {
             (hasLabel(root, listOf("item")) || hasLabel(root, listOf("descrição")))
 
         if (!formVisible) {
-            // Aciona o botão + apenas uma vez. Evita cliques repetidos
-            // enquanto o formulário está abrindo ou permanece na tela.
             val stage = prefs.getString("stage", "").orEmpty()
             if (stage == "waiting_form" || stage == "filling_form") return
 
@@ -50,6 +52,43 @@ class DevolusAutofillService : AccessibilityService() {
         if (expected > 0 && filled == expected) {
             prefs.edit().putBoolean("pending", false).putString("stage", "filled").apply()
         }
+    }
+
+    private fun saveAccessibilityDump(root: AccessibilityNodeInfo) {
+        val output = StringBuilder()
+        var count = 0
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (count >= 180 || output.length >= 18000) return
+            count++
+            val rect = Rect()
+            try { node.getBoundsInScreen(rect) } catch (_: Exception) {}
+            val text = node.text?.toString().orEmpty().replace("\n", " ")
+            val desc = node.contentDescription?.toString().orEmpty().replace("\n", " ")
+            val hint = try { node.hintText?.toString().orEmpty() } catch (_: Exception) { "" }
+            val viewId = try { node.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
+            output.append("  ".repeat(depth.coerceAtMost(8)))
+                .append("[").append(count).append("] ")
+                .append("class=").append(node.className?.toString().orEmpty())
+                .append(" text=").append(text.take(180))
+                .append(" desc=").append(desc.take(120))
+                .append(" hint=").append(hint.take(120))
+                .append(" id=").append(viewId)
+                .append(" clickable=").append(node.isClickable)
+                .append(" editable=").append(node.isEditable)
+                .append(" bounds=").append(rect.flattenToString())
+                .append("\n")
+            for (i in 0 until node.childCount) {
+                if (count >= 180 || output.length >= 18000) break
+                val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+                walk(child, depth + 1)
+            }
+        }
+        walk(root, 0)
+        getSharedPreferences("eb7_autofill", MODE_PRIVATE).edit()
+            .putString("accessibility_dump", output.toString())
+            .putLong("dump_timestamp", System.currentTimeMillis())
+            .putString("dump_package", "com.devolus.vistoria2")
+            .apply()
     }
 
     private fun labelText(node: AccessibilityNodeInfo): String =
@@ -78,7 +117,6 @@ class DevolusAutofillService : AccessibilityService() {
             val found = findAddButton(child)
             if (found != null) return found
         }
-        // Em algumas versões, o botão + fica no mesmo bloco do título "Itens".
         val itemsLabel = findLabelNode(root, listOf("itens"))
         var parent = itemsLabel?.parent
         repeat(3) {
@@ -105,11 +143,8 @@ class DevolusAutofillService : AccessibilityService() {
     }
 
     private fun fillField(root: AccessibilityNodeInfo, labels: List<String>, value: String): Boolean {
-        // Primeiro caso: o próprio editor expõe o rótulo como dica (hint).
         val direct = findEditableByHint(root, labels)
         if (direct != null) return setText(direct, value)
-
-        // Segundo caso: o texto do rótulo e o editor estão dentro do mesmo cartão/campo.
         val label = findLabelNode(root, labels) ?: return false
         var container = label.parent
         repeat(4) {
@@ -120,11 +155,8 @@ class DevolusAutofillService : AccessibilityService() {
                 container = container?.parent
             }
         }
-
-        // Campos de seleção podem ser clicáveis em vez de editáveis.
         val clickable = findClickableLabel(root, labels) ?: return false
         if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            // Em seletores com lista aberta, escolhe a opção textual correspondente.
             val option = findTextOption(rootInActiveWindow ?: root, value)
             if (option != null) return option.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
