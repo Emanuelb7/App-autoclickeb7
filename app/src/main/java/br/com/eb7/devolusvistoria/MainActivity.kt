@@ -106,6 +106,9 @@ fun InspectionScreen(context: Context) {
                     val detectedColor = detected.readText("cor", "color").ifBlank { "não identificada" }
                     val electronic = detected.optBoolean("eletronico", detected.optBoolean("eletrico", false))
                     val detectedCondition = if (electronic) "em bom estado funcionando" else when (detected.readText("estado", "condicao", "condição").trim().lowercase()) {
+                        "pintura nova", "nova" -> "pintura nova"
+                        "pintura usada", "usada" -> "pintura usada"
+                        "novo", "em estado novo" -> "em estado novo"
                         "bom", "em bom estado" -> "em bom estado"
                         "regular", "em estado regular" -> "em estado regular"
                         "ruim", "mau", "em mau estado" -> "em mau estado"
@@ -295,17 +298,20 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
     val imageData = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
     val prompt = """
-        Analise a foto de vistoria de imóvel e responda SOMENTE com JSON válido, sem markdown.
+        Analise a foto de vistoria de imóvel de forma minuciosa e responda SOMENTE com JSON válido, sem markdown.
         Retorne exatamente a chave "itens", contendo uma lista de objetos. Cada objeto deve ter exatamente: item, material, cor, estado, eletronico.
-        IDENTIFIQUE TODOS os objetos, peças, equipamentos e superfícies distintos claramente visíveis e cadastráveis separadamente. Não pare no primeiro item; analise a foto inteira.
-        Não divida um objeto em partes e não repita o mesmo item. Não cadastre o ambiente inteiro, sombras, reflexos ou objetos sem identificação segura. Objetos iguais devem ser registros separados somente se forem unidades claramente distintas.
+        LEIA A FOTO INTEIRA e identifique todos os elementos visíveis que possam ser cadastrados separadamente: paredes, teto/forro, piso, rodapé, portas, batentes, janelas, vidros, grades, tomadas e interruptores, luminárias, móveis, louças, metais, equipamentos e demais objetos.
+        PAREDES: registre como item "Parede" (uma entrada por parede/plano claramente distinguível na foto); identifique o material da parede, por exemplo alvenaria, concreto, madeira ou pedra, somente quando visualmente sustentado.
+        TETO/FORRO: registre como item "Teto" ou "Forro" e identifique gesso, concreto, madeira, PVC ou outro material somente quando visualmente sustentado.
+        PISO e RODAPÉ: registre separadamente quando forem visíveis e identificáveis; reconheça cerâmica, porcelanato, madeira, laminado, pedra etc. sem adivinhar.
+        Para cada superfície pintada (especialmente paredes e teto), avalie a aparência da pintura: use estado "pintura nova" quando a pintura aparentar recente, uniforme e sem sinais relevantes de uso; use "pintura usada" quando houver marcas de uso, desgaste, manchas, retoques ou perda de uniformidade. Se não houver evidência suficiente para decidir entre nova/usada, use "bom", "regular" ou "ruim" conforme o estado visual; não invente idade da pintura.
+        Para itens sem pintura, use estado "bom", "regular" ou "ruim" conforme danos visíveis. Para equipamentos elétricos/eletrônicos, use estado "bom".
+        Não confunda cor com material. Material deve ser uma palavra simples minúscula (ex.: alvenaria, gesso, concreto, mdf, granito, metal, ferro, madeira, cerâmica); se não identificável, "não identificado". Cor deve ser uma palavra simples (ex.: branca, bege, cinza, preta, marrom); se não identificável, "não identificada".
         item: nome objetivo. Se identificar interruptor, use exatamente "tomadas e interruptores", nunca apenas "interruptor".
-        material: uma palavra simples minúscula quando identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica); senão "não identificado".
-        cor: uma palavra simples; senão "não identificada".
-        estado: para equipamentos elétricos/eletrônicos, responda "bom"; para os demais use somente "bom", "regular" ou "ruim" conforme defeitos visíveis.
         eletronico: true para equipamentos elétricos/eletrônicos, como ventilador, luminária, televisão, lâmpada, aparelho e eletrodoméstico; caso contrário false.
-        Não informe quantidade, pintura ou complemento. Não invente detalhes nem presuma o que está fora da foto.
-        Exemplo: {"itens":[{"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true},{"item":"Mesa","material":"madeira","cor":"marrom","estado":"bom","eletronico":false}]}
+        Não divida um único objeto em partes, não repita itens e não cadastre sombras, reflexos, objetos sem identificação segura ou o ambiente inteiro como um item. Paredes diferentes podem ser entradas separadas somente quando forem planos distintos claramente visíveis.
+        Não informe quantidade, não preencha o campo Pintura separado nem Complemento. A classificação "pintura nova/usada" deve ir no campo Estado. Não presuma o que está fora da foto.
+        Exemplo: {"itens":[{"item":"Parede","material":"alvenaria","cor":"branca","estado":"pintura usada","eletronico":false},{"item":"Teto","material":"gesso","cor":"branca","estado":"pintura nova","eletronico":false},{"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true}]}
     """.trimIndent()
 
     val body = JSONObject().apply {
