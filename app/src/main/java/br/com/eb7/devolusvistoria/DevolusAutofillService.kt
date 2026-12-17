@@ -107,16 +107,25 @@ class DevolusAutofillService : AccessibilityService() {
     }
 
     private fun findStateOption(root: AccessibilityNodeInfo, state: String): AccessibilityNodeInfo? {
+        // Correspondência exata: evita selecionar "Bom estado, funcionando, sem vazamento".
         val wanted = when {
-            state.contains("bom", true) -> listOf("bom", "bom estado")
-            state.contains("regular", true) -> listOf("regular", "estado regular")
-            state.contains("mau", true) || state.contains("ruim", true) -> listOf("ruim", "mau estado")
-            else -> listOf(state.trim().lowercase())
+            state.contains("funcionando", true) -> "bom estado funcionando"
+            state.contains("regular", true) -> "estado regular"
+            state.contains("mau", true) || state.contains("ruim", true) -> "mau estado"
+            state.contains("bom", true) -> "bom estado"
+            else -> state.trim()
         }
+        fun normalize(value: String): String {
+            return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "")
+                .lowercase(java.util.Locale.ROOT)
+                .replace(Regex("[^a-z0-9]"), "")
+                .removePrefix("em")
+        }
+        val target = normalize(wanted)
         fun walk(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
-                .joinToString(" ").trim().lowercase()
-            if (node.isClickable && text.isNotBlank() && wanted.any { text == it || text.contains(it) }) return node
+            val candidates = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+            if (node.isClickable && candidates.any { normalize(it) == target }) return node
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 val found = walk(child)
