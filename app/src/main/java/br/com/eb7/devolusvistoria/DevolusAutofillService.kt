@@ -31,15 +31,27 @@ class DevolusAutofillService : AccessibilityService() {
             (hasLabel(root, listOf("item")) || hasLabel(root, listOf("descrição")))
 
         if (!formVisible) {
+            // A lista continua visível: abre somente o botão "+" normal (não o botão de IA).
+            // Se o Devolus não abriu o formulário, tenta novamente após uma pequena espera.
             val stage = prefs.getString("stage", "").orEmpty()
-            if (stage == "waiting_form" || stage == "filling_form") return
+            val lastAction = prefs.getLong("last_action_ms", 0L)
+            val now = System.currentTimeMillis()
+            if (stage == "waiting_form" && now - lastAction < 2500L) return
 
-            val add = findAddButton(root)
+            val add = findNormalAddButton(root)
             if (add != null && add.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                prefs.edit().putString("stage", "waiting_form").apply()
+                prefs.edit()
+                    .putString("stage", "waiting_form")
+                    .putLong("last_action_ms", now)
+                    .apply()
+            } else {
+                prefs.edit().putString("stage", "add_button_not_found").apply()
             }
             return
         }
+
+        // O formulário foi detectado; limpa o temporizador e tenta preencher em cada evento.
+        prefs.edit().putString("stage", "filling_form").putLong("last_action_ms", 0L).apply()
 
         var filled = 0
         if (itemValue.isNotBlank() && fillField(root, listOf("item", "descrição do item", "descrição"), itemValue)) filled++
@@ -104,30 +116,21 @@ class DevolusAutofillService : AccessibilityService() {
         return false
     }
 
-    private fun findAddButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val candidates = listOf("adicionar item", "adicionar", "novo item", "mais", "+")
-        val text = labelText(root)
-        val viewId = try { root.viewIdResourceName?.lowercase().orEmpty() } catch (_: Exception) { "" }
-        val className = root.className?.toString()?.lowercase().orEmpty()
-        if (root.isClickable && (candidates.any { text == it || text.contains(it) } ||
-                viewId.contains("add") || viewId.contains("plus") || viewId.contains("fab") ||
-                (text.isBlank() && (className.contains("imagebutton") || className.contains("floatingactionbutton"))))) return root
-        for (i in 0 until root.childCount) {
-            val child = root.getChild(i) ?: continue
-            val found = findAddButton(child)
-            if (found != null) return found
-        }
-        val itemsLabel = findLabelNode(root, listOf("itens"))
-        var parent = itemsLabel?.parent
-        repeat(3) {
-            if (parent != null) {
-                val buttons = mutableListOf<AccessibilityNodeInfo>()
-                collectClickable(parent!!, buttons)
-                if (buttons.size == 1) return buttons[0]
-                parent = parent?.parent
+    private fun findNormalAddButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        // ID confirmado pelo diagnóstico: fab_add é o "+" comum.
+        // Não usar fab_add_ia, pois ele abre outro fluxo do Devolus.
+        val wantedId = "com.devolus.vistoria2:id/fab_add"
+        fun search(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            val id = try { node.viewIdResourceName.orEmpty() } catch (_: Exception) { "" }
+            if (id == wantedId && node.isClickable) return node
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                val found = search(child)
+                if (found != null) return found
             }
+            return null
         }
-        return null
+        return search(root)
     }
 
     private fun collectClickable(node: AccessibilityNodeInfo, output: MutableList<AccessibilityNodeInfo>) {
