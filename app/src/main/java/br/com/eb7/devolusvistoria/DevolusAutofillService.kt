@@ -206,7 +206,7 @@ class DevolusAutofillService : AccessibilityService() {
             moveTo(holdEndX, startY)
             lineTo(destinationX, destinationY)
         }
-        val continuation = firstStroke.continueStroke(dragPath, 0, 850, false)
+        val continuation = firstStroke.continueStroke(dragPath, 0, 1800, false)
         val holdGesture = android.accessibilityservice.GestureDescription.Builder()
             .addStroke(firstStroke)
             .build()
