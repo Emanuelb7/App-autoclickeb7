@@ -122,11 +122,11 @@ fun InspectionScreen(context: Context) {
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
-                Text("Devolus Vistoria", style = MaterialTheme.typography.headlineSmall)
-                Text("Assistente de vistoria com IA", style = MaterialTheme.typography.bodyMedium)
+                Text("EB7 💎", style = MaterialTheme.typography.headlineSmall)
+                Text("Devolus • Assistente de vistoria com IA", style = MaterialTheme.typography.bodyMedium)
             }
             Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(12.dp)) {
-                Text("EB7", modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleLarge)
+                Text("EB7 💎", modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleLarge)
             }
         }
 
