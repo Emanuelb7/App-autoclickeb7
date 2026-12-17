@@ -94,8 +94,9 @@ fun InspectionScreen(context: Context) {
                 item = result.optString("item", "")
                 material = result.optString("material", "")
                 color = result.optString("cor", "")
+                val electronic = result.optBoolean("eletronico", false)
                 condition = when (result.optString("estado", "").trim().lowercase()) {
-                    "bom" -> "em bom estado"
+                    "bom" -> if (electronic) "em bom estado, funcionando" else "em bom estado"
                     "regular" -> "em estado regular"
                     "ruim" -> "em mau estado"
                     else -> ""
@@ -262,13 +263,14 @@ private fun callGemini(context: Context, uri: Uri, apiKey: String): JSONObject {
 
     val prompt = """
         Analise a foto para uma vistoria de imóvel e responda SOMENTE com JSON válido, sem markdown.
-        Use exatamente estas chaves: item, material, cor, estado.
+        Use exatamente estas chaves: item, material, cor, estado, eletronico.
         item: somente o nome objetivo do objeto, peça ou superfície visível. Não escreva frases, localização ou narrativa.
         material: uma única palavra simples em minúsculas quando for visualmente identificável (ex.: mdf, granito, metal, ferro, madeira, cerâmica). Se não for possível identificar com segurança, escreva "não identificado".
         cor: uma palavra simples. Se não for possível determinar, escreva "não identificada".
-        estado: responda somente com uma destas opções: "bom", "regular" ou "ruim", conforme defeitos visíveis. Não escreva "em bom estado" nem frases.
-        Não informe quantidade. Não presuma o que está fora da imagem.
-        Não crie observações nem texto adicional. Exemplo: {"item":"Porta","material":"madeira","cor":"branca","estado":"bom"}
+        estado: responda somente "bom", "regular" ou "ruim", conforme defeitos visíveis. Para equipamentos eletrônicos ou elétricos (ex.: ventilador, luminária, televisão, aparelho, lâmpada), avalie somente a conservação visual. Não invente defeitos, vazamentos ou observações. Nunca use a expressão "sem vazamento" para esses itens.
+        eletronico: true se o item for equipamento eletrônico ou elétrico; caso contrário false.
+        Não informe quantidade. Não presuma funcionamento real apenas pela foto. Não presuma o que está fora da imagem.
+        Não crie observações nem texto adicional. Exemplo: {"item":"Ventilador","material":"metal","cor":"preta","estado":"bom","eletronico":true}
     """.trimIndent()
 
     val body = JSONObject().apply {
