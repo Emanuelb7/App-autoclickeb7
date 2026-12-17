@@ -158,7 +158,7 @@ fun InspectionScreen(context: Context) {
                 fun inspectionOrder(entry: JSONObject): Int {
                     val name = normalizeCategory(entry.optString("item"))
                     return when {
-                        name.contains("porta") || name.contains("batente") -> 0
+                        name == "porta" || name == "batente" || name.startsWith("batente ") || name.startsWith("porta de ") || name.startsWith("porta em ") -> 0
                         name.contains("piso") -> 1
                         name.contains("rodape") -> 2
                         name.contains("parede") -> 3
