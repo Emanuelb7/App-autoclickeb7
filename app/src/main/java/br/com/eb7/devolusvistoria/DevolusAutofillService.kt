@@ -65,13 +65,40 @@ class DevolusAutofillService : AccessibilityService() {
     private fun findAddButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val candidates = listOf("adicionar item", "adicionar", "novo item", "mais", "+")
         val text = labelText(root)
-        if (root.isClickable && candidates.any { text == it || text.contains(it) }) return root
+        val viewId = try { root.viewIdResourceName?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        val className = root.className?.toString()?.lowercase().orEmpty()
+        if (root.isClickable && (candidates.any { text == it || text.contains(it) } ||
+                viewId.contains("add") || viewId.contains("plus") || viewId.contains("fab") ||
+                (text.isBlank() && (className.contains("imagebutton") || className.contains("floatingactionbutton"))))) return root
         for (i in 0 until root.childCount) {
             val child = root.getChild(i) ?: continue
             val found = findAddButton(child)
             if (found != null) return found
         }
+        // Em algumas versões, o botão + fica no mesmo bloco do título "Itens".
+        val itemsLabel = findLabelNode(root, listOf("itens"))
+        var parent = itemsLabel?.parent
+        repeat(3) {
+            if (parent != null) {
+                val buttons = mutableListOf<AccessibilityNodeInfo>()
+                collectClickable(parent!!, buttons)
+                if (buttons.size == 1) return buttons[0]
+                parent = parent?.parent
+            }
+        }
         return null
+    }
+
+    private fun collectClickable(node: AccessibilityNodeInfo, output: MutableList<AccessibilityNodeInfo>) {
+        if (node.isClickable && labelText(node).isBlank()) {
+            output.add(node)
+            return
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            collectClickable(child, output)
+            if (output.size > 2) return
+        }
     }
 
     private fun fillField(root: AccessibilityNodeInfo, labels: List<String>, value: String): Boolean {
