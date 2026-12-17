@@ -227,7 +227,7 @@ class DevolusAutofillService : AccessibilityService() {
         prefs.edit().putBoolean("reorder_gesture_running", true)
             .putString("stage", "reorder_single_gesture")
             .putString("reorder_coordinates",
-                "\${startX.toInt()},\${startY.toInt()}->\${destinationX.toInt()},\${destinationY.toInt()}")
+                "${startX.toInt()},${startY.toInt()}->${destinationX.toInt()},${destinationY.toInt()}")
             .apply()
 
         if (rootInActiveWindow?.packageName?.toString() != "com.devolus.vistoria2") {
